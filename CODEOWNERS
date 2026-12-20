@@ -1,0 +1,9 @@
+# Protected governance, CI, verification, and security-critical foundation paths
+/.github/workflows/ @darksarkar28-boop
+/scripts/ci/ @darksarkar28-boop
+/ci/ @darksarkar28-boop
+/docs/engineering/ @darksarkar28-boop
+/core/prod-foundation/ @darksarkar28-boop
+/apps/remix/server/api/prod-auth-guard.ts @darksarkar28-boop
+/AGENTS.md @darksarkar28-boop
+/CONTRIBUTING.md @darksarkar28-boop

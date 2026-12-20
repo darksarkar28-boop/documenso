@@ -1437,3 +1437,1458 @@ model AdminTag {
   @@index([userId])
   @@index([organisationId])
 }
+
+model DocumensoCoreF01StateF01 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_core_f01_state_f01")
+}
+
+model DocumensoCoreF02StateF02 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_core_f02_state_f02")
+}
+
+model DocumensoCoreF03StateF03 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_core_f03_state_f03")
+}
+
+model DocumensoCoreF04StateF04 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_core_f04_state_f04")
+}
+
+model DocumensoCoreF05StateF05 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_core_f05_state_f05")
+}
+
+model DocumensoProdUsageLedger {
+  id              String   @id
+  tenant_id       String
+  feature_code    String
+  resource_id     String
+  actor_id        String
+  units_consumed  Int      @default(1)
+  idempotency_key String
+  created_at      DateTime @default(now())
+
+  @@index([tenant_id, feature_code, created_at])
+  @@index([resource_id])
+  @@map("documenso_prod_usage_ledger")
+}
+
+model DocumensoCoreF06StateF06 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_core_f06_state_f06")
+}
+
+model DocumensoCoreF07StateF07 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_core_f07_state_f07")
+}
+
+model DocumensoCoreF08StateF08 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_core_f08_state_f08")
+}
+
+model DocumensoReliabilityIncidentsF09 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_reliability_incidents_f09")
+}
+
+model DocumensoAiRoutingTracesF10 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_ai_routing_traces_f10")
+}
+
+model DocumensoTelemetrySloWindowsF11 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_telemetry_slo_windows_f11")
+}
+
+model DocumensoMcpToolInvocationsF12 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_mcp_tool_invocations_f12")
+}
+
+model DocumensoCloudeventsOutboxF13 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_cloudevents_outbox_f13")
+}
+
+model DocumensoSearchSyncCheckpointsF14 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_search_sync_checkpoints_f14")
+}
+
+model DocumensoCiQualitySnapshotsF15 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_ci_quality_snapshots_f15")
+}
+
+model DocumensoApiKeyGrantsF16 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_api_key_grants_f16")
+}
+
+model DocumensoStoragePartitionCatalogF17 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_storage_partition_catalog_f17")
+}
+
+model DocumensoSecurityAuditLedgerF18 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_security_audit_ledger_f18")
+}
+
+model DocumensoOnboardingProgressF19 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_onboarding_progress_f19")
+}
+
+model DocumensoBillingEntitlementsF20 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_billing_entitlements_f20")
+}
+
+model DocumensoPerfBenchmarkRunsF21 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_perf_benchmark_runs_f21")
+}
+
+model DocumensoCollabCrdtSnapshotsF22 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_collab_crdt_snapshots_f22")
+}
+
+model DocumensoReportSchedulesF23 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_report_schedules_f23")
+}
+
+model DocumensoDocumentExportJobsF24 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_document_export_jobs_f24")
+}
+
+model DocumensoExperimentAssignmentsF25 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_experiment_assignments_f25")
+}
+
+model DocumensoCommsDeliveryLogF26 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_comms_delivery_log_f26")
+}
+
+model DocumensoEnterpriseScimSyncF27 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_enterprise_scim_sync_f27")
+}
+
+model DocumensoGraphSyncEntitiesF28 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_graph_sync_entities_f28")
+}
+
+model DocumensoAudioMediaSessionsF29 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_audio_media_sessions_f29")
+}
+
+model DocumensoOcrExtractionJobsF30 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_ocr_extraction_jobs_f30")
+}
+
+model DocumensoDeploymentReleaseMetaF31 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_deployment_release_meta_f31")
+}
+
+model DocumensoInstalledExtensionsF32 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_installed_extensions_f32")
+}
+
+model DocumensoI18nOverrideBundlesF33 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_i18n_override_bundles_f33")
+}
+
+model DocumensoMobileSyncCursorsF34 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_mobile_sync_cursors_f34")
+}
+
+model DocumensoAutonomousAgentRunsF35 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_autonomous_agent_runs_f35")
+}
+
+model DocumensoRegionalShardDirectoryF36 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_regional_shard_directory_f36")
+}
+
+model DocumensoEcosystemFederationLinksF37 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_ecosystem_federation_links_f37")
+}
+
+model DocumensoWebWorkspaceSessionsF38 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_web_workspace_sessions_f38")
+}
+
+model DocumensoDesktopSyncStateF39 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_desktop_sync_state_f39")
+}
+
+model DocumensoPlatformIntegrationBindingsF40 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_platform_integration_bindings_f40")
+}
+
+model DocumensoAcroformRendersF41 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_acroform_renders_f41")
+}
+
+model DocumensoPadesLtvSealsF42 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_pades_ltv_seals_f42")
+}
+
+model DocumensoCscQesSessionsF43 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_csc_qes_sessions_f43")
+}
+
+model DocumensoAadhaarDscHubF44 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_aadhaar_dsc_hub_f44")
+}
+
+model DocumensoByoHsmZeroExfilF45 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_byo_hsm_zero_exfil_f45")
+}
+
+model DocumensoCrdtRedlineSessionsF46 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_crdt_redline_sessions_f46")
+}
+
+model DocumensoPlaybookRiskAuditsF47 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_playbook_risk_audits_f47")
+}
+
+model DocumensoOcrFieldPlacementsF48 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_ocr_field_placements_f48")
+}
+
+model DocumensoEmbeddedSigningSdksF49 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_embedded_signing_sdks_f49")
+}
+
+model DocumensoConditionalClmRulesF50 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_conditional_clm_rules_f50")
+}
+
+model DocumensoCrmDealSyncF51 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_crm_deal_sync_f51")
+}
+
+model DocumensoVdrNdaGatesF52 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_vdr_nda_gates_f52")
+}
+
+model DocumensoPart11GxpPacksF53 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_part11_gxp_packs_f53")
+}
+
+model DocumensoPaymentGatedSealsF54 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_payment_gated_seals_f54")
+}
+
+model DocumensoHybridRoutingDagsF55 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_hybrid_routing_dags_f55")
+}
+
+model DocumensoBulkCsvBatchesF56 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_bulk_csv_batches_f56")
+}
+
+model DocumensoSignerMfaAttestF57 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_signer_mfa_attest_f57")
+}
+
+model DocumensoRonSessionsF58 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_ron_sessions_f58")
+}
+
+model DocumensoE2eeVaultItemsF59 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_e2ee_vault_items_f59")
+}
+
+model DocumensoObligationRadarsF60 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_obligation_radars_f60")
+}
+
+model DocumensoClauseAssembliesF61 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_clause_assemblies_f61")
+}
+
+model DocumensoMobileReflowSessionsF62 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_mobile_reflow_sessions_f62")
+}
+
+model DocumensoConsentPacksF63 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_consent_packs_f63")
+}
+
+model DocumensoPowerformKiosksF64 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_powerform_kiosks_f64")
+}
+
+model DocumensoProofAttachmentsF65 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_proof_attachments_f65")
+}
+
+model DocumensoRebacBrandAclsF66 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_rebac_brand_acls_f66")
+}
+
+model DocumensoPublicVerifyChecksF67 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_public_verify_checks_f67")
+}
+
+model DocumensoMcpAgentSessionsF68 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_mcp_agent_sessions_f68")
+}
+
+model DocumensoFunnelFrictionBiF69 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_funnel_friction_bi_f69")
+}
+
+model DocumensoBrandedMailersF70 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_branded_mailers_f70")
+}
+
+model DocumensoSovereignShardsF71 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_sovereign_shards_f71")
+}
+
+model DocumensoSealHankoWitnessF72 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_seal_hanko_witness_f72")
+}
+
+model DocumensoClmWorkflowBusF73 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_clm_workflow_bus_f73")
+}
+
+model DocumensoWcagSigningFlowsF74 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_wcag_signing_flows_f74")
+}
+
+model DocumensoMultilangLocalesF75 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_multilang_locales_f75")
+}
+
+model DocumensoTauriPkcs11F76 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_tauri_pkcs11_f76")
+}
+
+model DocumensoAirgapHelmF77 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_airgap_helm_f77")
+}
+
+model DocumensoMigratorF78 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_migrator_f78")
+}
+
+model DocumensoOpenWeightAiF79 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_open_weight_ai_f79")
+}
+
+model DocumensoAutonomousNlAiF80 {
+  id              String    @id
+  tenant_id       String
+  idempotency_key String
+  status          String
+  version         Int       @default(1)
+  request_hash    String
+  payload_json    Json
+  audit_checksum  String
+  deleted_at      DateTime?
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @updatedAt
+
+  @@unique([tenant_id, idempotency_key])
+  @@index([tenant_id, status, created_at])
+  @@map("documenso_autonomous_nl_ai_f80")
+}
