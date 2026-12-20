@@ -1,0 +1,459 @@
+import { performance } from 'node:perf_hooks';
+import { z } from 'zod';
+
+import type { FeatureStateRepository, FeatureStateRow } from '../prod-batch-1/prisma_repositories';
+import {
+  type AuditTransition,
+  appendAuditTransition,
+  type CloudEventEnvelope,
+  canonicalJson,
+  computePayloadHash,
+  createCloudEvent,
+  createTenantResilienceController,
+  formatCloudEventSse,
+  hmacSha256Hex,
+  measureServerLatencyMs,
+  sha256Hex,
+  verifyAuditChain,
+} from '../prod-batch-1/shared_primitives';
+import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
+
+export const F16_FEATURE_CODE = 'R33-F16';
+export const F16_EVENT_TYPE = 'com.signet.r33.frozen_v1_0_openapi_grpc_typed_client_sdks.v1';
+
+export const f16CreateSchema = z.object({
+  grantName: z.string().min(1).max(128),
+  sdkLanguage: z.enum(['typescript', 'python', 'go', 'java']),
+  apiVersion: z.string().min(1).max(32).default('1.0.0'),
+  scopes: z.array(z.string().min(1).max(128)).min(1).max(20),
+  rateLimitPerMin: z.number().int().min(10).max(10000).default(600),
+  openApiSchemaSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  expiresInDays: z.number().int().min(1).max(365).default(90),
+});
+
+export const f16UpdateSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  status: z.enum(['ACTIVE', 'ROTATING', 'SUSPENDED', 'REVOKED']),
+  scopes: z.array(z.string().min(1).max(128)).min(1).max(20).optional(),
+  note: z.string().max(512).optional(),
+});
+
+export type F16CreateInput = z.infer<typeof f16CreateSchema>;
+export type F16UpdateInput = z.infer<typeof f16UpdateSchema>;
+
+export type F16PayloadState = {
+  grantName: string;
+  sdkLanguage: F16CreateInput['sdkLanguage'];
+  apiVersion: string;
+  scopes: string[];
+  rateLimitPerMin: number;
+  openApiSchemaSha256: string;
+  contractFingerprint: string;
+  expiresInDays: number;
+  expiresAt: string;
+  grantSignatureHex: string;
+  note?: string;
+  auditChain: AuditTransition[];
+  latestEvent: CloudEventEnvelope<Record<string, unknown>>;
+};
+
+export type F16ServiceResult<TData> =
+  | {
+      ok: true;
+      status: 200 | 201;
+      data: TData;
+      latencyMs: number;
+    }
+  | {
+      ok: false;
+      status: 400 | 403 | 404 | 409 | 422 | 429 | 503;
+      code: string;
+      message: string;
+      latencyMs: number;
+    };
+
+export const computeFrozenContractFingerprint = (
+  apiVersion: string,
+  openApiSchemaSha256: string,
+  scopes: readonly string[],
+): string => {
+  const sortedUniqueScopes = [...new Set(scopes)].sort();
+
+  return sha256Hex(
+    canonicalJson({
+      apiVersion,
+      openApiSchemaSha256: openApiSchemaSha256.toLowerCase(),
+      scopes: sortedUniqueScopes,
+    }),
+  );
+};
+
+export const createF16SdkApiGrantsService = (deps: {
+  repository: FeatureStateRepository;
+  getSigningSecret: () => string;
+  resilience?: ReturnType<typeof createTenantResilienceController>;
+}) => {
+  const resilience = deps.resilience ?? createTenantResilienceController();
+
+  const createGrant = async (
+    principal: ProdPrincipal,
+    rawInput: F16CreateInput,
+    idempotencyKey: string,
+  ): Promise<
+    F16ServiceResult<{
+      record: FeatureStateRow;
+      replayed: boolean;
+      event: CloudEventEnvelope<Record<string, unknown>>;
+    }>
+  > => {
+    const startMark = performance.now();
+
+    if (resilience.isTenantDegraded(principal.tenantId)) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'TENANT_CIRCUIT_OPEN',
+        message: 'SDK API grants circuit breaker is open; retry after cooldown',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+
+    const rate = resilience.consumeRateLimit(principal.tenantId);
+    if (!rate.allowed) {
+      return {
+        ok: false,
+        status: 429,
+        code: 'RATE_LIMIT_EXCEEDED',
+        message: 'Per-tenant rate limit exceeded for SDK API grant creation',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+
+    const initialStatus = 'ACTIVE';
+    const sortedUniqueScopes = [...new Set(rawInput.scopes)].sort();
+    const contractFingerprint = computeFrozenContractFingerprint(
+      rawInput.apiVersion,
+      rawInput.openApiSchemaSha256,
+      sortedUniqueScopes,
+    );
+    const expiresAt = new Date(Date.now() + rawInput.expiresInDays * 86_400_000).toISOString();
+
+    const requestHash = computePayloadHash(rawInput);
+    const grantSignatureHex = hmacSha256Hex(
+      `${principal.tenantId}:${rawInput.grantName}:${rawInput.sdkLanguage}:${contractFingerprint}:${requestHash}`,
+      deps.getSigningSecret(),
+    );
+
+    const auditChain = appendAuditTransition([], {
+      fromStatus: 'INIT',
+      toStatus: initialStatus,
+      actorId: principal.actorId,
+      payloadHash: requestHash,
+    });
+    const latestAuditChecksum = auditChain[auditChain.length - 1]?.auditChecksum ?? '';
+
+    const event = createCloudEvent({
+      type: F16_EVENT_TYPE,
+      source: '/api/v2/documenso/sdk-api-grants',
+      subject: rawInput.grantName,
+      data: {
+        tenantId: principal.tenantId,
+        actorId: principal.actorId,
+        grantName: rawInput.grantName,
+        sdkLanguage: rawInput.sdkLanguage,
+        apiVersion: rawInput.apiVersion,
+        rateLimitPerMin: rawInput.rateLimitPerMin,
+        contractFingerprint,
+        expiresAt,
+        status: initialStatus,
+        grantSignatureHex,
+        auditChecksum: latestAuditChecksum,
+      },
+    });
+
+    const payloadState: F16PayloadState = {
+      grantName: rawInput.grantName,
+      sdkLanguage: rawInput.sdkLanguage,
+      apiVersion: rawInput.apiVersion,
+      scopes: sortedUniqueScopes,
+      rateLimitPerMin: rawInput.rateLimitPerMin,
+      openApiSchemaSha256: rawInput.openApiSchemaSha256,
+      contractFingerprint,
+      expiresInDays: rawInput.expiresInDays,
+      expiresAt,
+      grantSignatureHex,
+      auditChain,
+      latestEvent: event,
+    };
+
+    try {
+      const persisted = await deps.repository.createIdempotentWithLedger({
+        tenantId: principal.tenantId,
+        actorId: principal.actorId,
+        idempotencyKey,
+        requestHash,
+        status: initialStatus,
+        payloadJson: payloadState as unknown as Record<string, unknown>,
+        auditChecksum: latestAuditChecksum,
+        unitsConsumed: 1,
+      });
+
+      resilience.recordTenantSuccess(principal.tenantId);
+
+      if (persisted.outcome === 'CONFLICT') {
+        return {
+          ok: false,
+          status: 409,
+          code: 'IDEMPOTENCY_CONFLICT',
+          message: 'Idempotency-Key was already used with a different SDK API grant payload',
+          latencyMs: measureServerLatencyMs(startMark),
+        };
+      }
+
+      const persistedPayload = persisted.record.payload_json as Partial<F16PayloadState>;
+
+      return {
+        ok: true,
+        status: persisted.outcome === 'CREATED' ? 201 : 200,
+        data: {
+          record: persisted.record,
+          replayed: persisted.outcome === 'REPLAYED',
+          event: persistedPayload.latestEvent ?? event,
+        },
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    } catch (error) {
+      resilience.recordTenantFailure(principal.tenantId);
+      throw error;
+    }
+  };
+
+  const getGrant = async (
+    principal: ProdPrincipal,
+    id: string,
+  ): Promise<F16ServiceResult<{ record: FeatureStateRow; auditValid: boolean }>> => {
+    const startMark = performance.now();
+    const record = await deps.repository.findByIdForTenant(principal.tenantId, id);
+
+    if (!record) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        message: 'SDK API grant not found for authenticated tenant',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+
+    const payload = record.payload_json as Partial<F16PayloadState>;
+    const verification = verifyAuditChain(payload.auditChain ?? []);
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        record,
+        auditValid: verification.valid,
+      },
+      latencyMs: measureServerLatencyMs(startMark),
+    };
+  };
+
+  const listGrants = async (
+    principal: ProdPrincipal,
+    limit = 50,
+  ): Promise<F16ServiceResult<{ items: FeatureStateRow[] }>> => {
+    const startMark = performance.now();
+    const items = await deps.repository.listByTenant(principal.tenantId, limit);
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        items,
+      },
+      latencyMs: measureServerLatencyMs(startMark),
+    };
+  };
+
+  const updateGrant = async (
+    principal: ProdPrincipal,
+    id: string,
+    input: F16UpdateInput,
+  ): Promise<
+    F16ServiceResult<{
+      record: FeatureStateRow;
+      event: CloudEventEnvelope<Record<string, unknown>>;
+    }>
+  > => {
+    const startMark = performance.now();
+    const existing = await deps.repository.findByIdForTenant(principal.tenantId, id);
+
+    if (!existing) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        message: 'SDK API grant not found for authenticated tenant',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+
+    const prevPayload = existing.payload_json as F16PayloadState;
+    const nextScopes = input.scopes ? [...new Set(input.scopes)].sort() : prevPayload.scopes;
+    const nextFingerprint = input.scopes
+      ? computeFrozenContractFingerprint(prevPayload.apiVersion, prevPayload.openApiSchemaSha256, nextScopes)
+      : prevPayload.contractFingerprint;
+
+    const payloadHash = computePayloadHash(input);
+    const nextSignatureHex =
+      input.scopes || input.status === 'ROTATING'
+        ? hmacSha256Hex(
+            `${principal.tenantId}:${prevPayload.grantName}:${prevPayload.sdkLanguage}:${nextFingerprint}:${payloadHash}`,
+            deps.getSigningSecret(),
+          )
+        : prevPayload.grantSignatureHex;
+
+    const prevChain = Array.isArray(prevPayload.auditChain) ? prevPayload.auditChain : [];
+    const nextChain = appendAuditTransition(prevChain, {
+      fromStatus: existing.status,
+      toStatus: input.status,
+      actorId: principal.actorId,
+      payloadHash,
+    });
+    const nextAuditChecksum = nextChain[nextChain.length - 1]?.auditChecksum ?? existing.audit_checksum;
+
+    const event = createCloudEvent({
+      type: F16_EVENT_TYPE,
+      source: '/api/v2/documenso/sdk-api-grants',
+      subject: existing.id,
+      data: {
+        tenantId: principal.tenantId,
+        actorId: principal.actorId,
+        fromStatus: existing.status,
+        toStatus: input.status,
+        version: input.expectedVersion + 1,
+        contractFingerprint: nextFingerprint,
+        grantSignatureHex: nextSignatureHex,
+        auditChecksum: nextAuditChecksum,
+      },
+    });
+
+    const nextPayload: F16PayloadState = {
+      ...prevPayload,
+      scopes: nextScopes,
+      contractFingerprint: nextFingerprint,
+      grantSignatureHex: nextSignatureHex,
+      note: input.note ?? prevPayload.note,
+      auditChain: nextChain,
+      latestEvent: event,
+    };
+
+    const updated = await deps.repository.updateWithOptimisticLock({
+      tenantId: principal.tenantId,
+      id,
+      expectedVersion: input.expectedVersion,
+      status: input.status,
+      payloadJson: nextPayload as unknown as Record<string, unknown>,
+      auditChecksum: nextAuditChecksum,
+    });
+
+    if (!updated.ok) {
+      return {
+        ok: false,
+        status: updated.reason === 'NOT_FOUND' ? 404 : 409,
+        code: updated.reason,
+        message:
+          updated.reason === 'VERSION_CONFLICT'
+            ? 'Optimistic lock version mismatch; refresh the SDK API grant and retry'
+            : 'SDK API grant not found',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        record: updated.record,
+        event,
+      },
+      latencyMs: measureServerLatencyMs(startMark),
+    };
+  };
+
+  const deleteGrant = async (
+    principal: ProdPrincipal,
+    id: string,
+  ): Promise<F16ServiceResult<{ deleted: boolean; ledgerPreserved: true }>> => {
+    const startMark = performance.now();
+    const res = await deps.repository.softDeletePreservingLedger({
+      tenantId: principal.tenantId,
+      id,
+    });
+
+    if (!res.deleted) {
+      return {
+        ok: false,
+        status: 404,
+        code: 'NOT_FOUND',
+        message: 'SDK API grant not found or already deleted',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        deleted: true,
+        ledgerPreserved: true,
+      },
+      latencyMs: measureServerLatencyMs(startMark),
+    };
+  };
+
+  const formatSseForGrant = async (
+    principal: ProdPrincipal,
+    id: string,
+  ): Promise<F16ServiceResult<{ sseFrame: string }>> => {
+    const startMark = performance.now();
+    const found = await getGrant(principal, id);
+
+    if (!found.ok) {
+      return found;
+    }
+
+    const payload = found.data.record.payload_json as Partial<F16PayloadState>;
+    const event =
+      payload.latestEvent ??
+      createCloudEvent({
+        type: F16_EVENT_TYPE,
+        source: '/api/v2/documenso/sdk-api-grants',
+        subject: found.data.record.id,
+        data: {
+          status: found.data.record.status,
+          version: found.data.record.version,
+          auditChecksum: found.data.record.audit_checksum,
+        },
+      });
+
+    return {
+      ok: true,
+      status: 200,
+      data: {
+        sseFrame: formatCloudEventSse(event),
+      },
+      latencyMs: measureServerLatencyMs(startMark),
+    };
+  };
+
+  return {
+    createGrant,
+    getGrant,
+    listGrants,
+    updateGrant,
+    deleteGrant,
+    formatSseForGrant,
+  };
+};
