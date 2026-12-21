@@ -71,6 +71,18 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: documenso
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: documenso
+        ports:
+          - 54320:5432
+        options: >-
+          --health-cmd "pg_isready -U documenso -d documenso"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     permissions:
       contents: read
     steps:
@@ -97,21 +109,27 @@ jobs:
           cache: 'npm'
 
       - name: Install frozen dependencies
-        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          HUSKY: '0'
+        run: |
+          cp .env.example .env
+          npm ci
+          npm run prisma:generate
 
       - name: Lint and format check (Biome)
         run: npm run lint
 
       - name: Validate Prisma schema
         run: |
-          cp .env.example .env
           npm run with:env -- npm exec --workspace @documenso/prisma -- prisma validate
-          rm -f .env
+          npm run prisma:migrate-deploy
+          npm run prisma:migrate-deploy
 
       - name: Typecheck production foundation and batches
-        run: npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node core/prod-foundation/prod_auth_guard.ts
+        run: npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node core/prod-foundation/*.ts core/prod-batch-*/*.ts core/prod-batch-*/__tests__/*.ts
 
       - name: Run Policy, Auth Guard, and Production Feature Tests (JSON Report)
         run: |
-          npx vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
+          npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json

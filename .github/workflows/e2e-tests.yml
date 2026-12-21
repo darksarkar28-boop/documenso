@@ -95,7 +95,9 @@ jobs:
         run: npm run prisma:seed
 
       - name: Run Playwright tests
-        run: npm run test:e2e -w @documenso/app-tests
+        run: |
+          export DOCUMENSO_PROD_SIGNING_SECRET="$(openssl rand -hex 32)"
+          npm run test:e2e -w @documenso/app-tests
         env:
           E2E_PLAYWRIGHT_ARGS: ${{ matrix.args }} --workers=2
           # Use the checked-in development certificate for the production build.
