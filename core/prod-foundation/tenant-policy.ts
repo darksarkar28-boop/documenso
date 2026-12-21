@@ -86,6 +86,13 @@ export const protectProductionMutations =
       c.header('Retry-After', admission.status === 503 ? '30' : '1');
       return c.json({ error: admission.status === 503 ? 'CIRCUIT_OPEN' : 'RATE_LIMITED' }, admission.status);
     }
+    // The Node adapter can supply a lazy request without native Request internals.
+    // bodyLimit reconstructs streamed requests, including DELETE without Content-Length.
+    const { body, headers, method, signal, url } = c.req.raw;
+    if (body && (!headers.has('content-length') || headers.has('transfer-encoding'))) {
+      const init = { body, headers, method, signal, duplex: 'half' };
+      c.req.raw = new Request(url, init);
+    }
     return limitMutationBody(c, () =>
       mutations.run(
         { tenantId, actorId, expectedVersion: version ? Number(version) : undefined, remaining: admission.remaining },

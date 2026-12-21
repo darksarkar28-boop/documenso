@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createAdaptorServer } from '@hono/node-server';
 import { PrismaClient } from '@prisma/client';
 import { Hono } from 'hono';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -144,6 +146,7 @@ describe('PostgreSQL foundation', () => {
       const value = await c.req.json<string>();
       return c.json({ bytes: Buffer.byteLength(value) });
     });
+    app.delete('/', (c) => c.json({ deleted: true }));
 
     const token = signProdBearerToken(
       { tenantId, actorId, email: 'sender@example.org', roles: ['member'], exp: Math.floor(Date.now() / 1000) + 60 },
@@ -164,6 +167,40 @@ describe('PostgreSQL foundation', () => {
       expect(await result.json()).toMatchObject({ error: 'PAYLOAD_TOO_LARGE' });
     }
     expect(handled).toBe(1);
+
+    // The Node adapter uses a lazy request wrapper, unlike Hono's in-process app.request().
+    const server = createAdaptorServer({ fetch: app.fetch, overrideGlobalObjects: false });
+    server.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        throw new Error('Expected a local HTTP port');
+      }
+      const url = `http://127.0.0.1:${address.port}/`;
+      const streamed = {
+        method: 'POST',
+        headers,
+        body: new Blob([JSON.stringify('hello')]).stream(),
+        duplex: 'half',
+      };
+      const result = await fetch(url, streamed);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ bytes: 5 });
+      const manager = signProdBearerToken(
+        { tenantId, actorId, email: 'sender@example.org', roles: ['manager'], exp: Math.floor(Date.now() / 1000) + 60 },
+        signingSecret,
+      );
+      const deletion = await fetch(url, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${manager}`, 'if-match': '"1"' },
+      });
+      expect(deletion.status).toBe(200);
+      expect(await deletion.json()).toEqual({ deleted: true });
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
   });
 
   it('shares rate limits and failure windows across independent instances and recovers after expiry', async () => {
