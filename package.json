@@ -170,7 +170,14 @@
       "adm-zip": "^0.6.1"
     },
     "@prisma/config": {
-      "deepmerge-ts": "^8.0.2"
+      "deepmerge-ts": "^8.0.2",
+      "effect": "^3.22.1"
+    },
+    "prisma-kysely": {
+      "zod": "^4.6.6"
+    },
+    "zod-prisma-types": {
+      "zod": "^4.6.6"
     }
   }
 }

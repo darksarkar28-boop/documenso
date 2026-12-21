@@ -134,6 +134,38 @@ describe('PostgreSQL foundation', () => {
     expect(await store.createIdempotentWithLedger(row)).toMatchObject({ outcome: 'CONFLICT' });
   });
 
+  it('bounds declared and streamed control data before the handler parses JSON', async () => {
+    const guard = createLiveDocumensoAuthGuard({ DOCUMENSO_PROD_SIGNING_SECRET: signingSecret });
+    const app = new Hono();
+    app.use('*', protectProductionMutations(guard, postgresTenantPolicy(db)));
+    let handled = 0;
+    app.post('/', async (c) => {
+      handled++;
+      const value = await c.req.json<string>();
+      return c.json({ bytes: Buffer.byteLength(value) });
+    });
+
+    const token = signProdBearerToken(
+      { tenantId, actorId, email: 'sender@example.org', roles: ['member'], exp: Math.floor(Date.now() / 1000) + 60 },
+      signingSecret,
+    );
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    const limit = 1024 * 1024;
+    const body = JSON.stringify('a'.repeat(limit - 2));
+    const accepted = await app.request('/', { method: 'POST', headers, body });
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ bytes: limit - 2 });
+
+    const oversized = JSON.stringify('é'.repeat(limit / 2));
+    for (const requestHeaders of [headers, { ...headers, 'content-length': String(Buffer.byteLength(oversized)) }]) {
+      const result = await app.request('/', { method: 'POST', headers: requestHeaders, body: oversized });
+      expect(result.status).toBe(413);
+      expect(result.headers.get('cache-control')).toBe('no-store');
+      expect(await result.json()).toMatchObject({ error: 'PAYLOAD_TOO_LARGE' });
+    }
+    expect(handled).toBe(1);
+  });
+
   it('shares rate limits and failure windows across independent instances and recovers after expiry', async () => {
     const a = postgresTenantPolicy(db, 2, 0.01);
     const b = postgresTenantPolicy(db, 2, 0.01);

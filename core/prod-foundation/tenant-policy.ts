@@ -1,9 +1,16 @@
 import type { PrismaClient } from '@prisma/client';
 import type { MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 
 import { CIRCUIT_FAILURE_THRESHOLD, CIRCUIT_OPEN_WINDOW_MS } from '../prod-batch-1/shared_primitives';
 import { mutations } from './mutation-context';
 import type { ProdAuthGuard } from './prod_auth_guard';
+
+// These endpoints carry control data. Binary documents use the separate files API.
+const limitMutationBody = bodyLimit({
+  maxSize: 1024 * 1024,
+  onError: (c) => c.json({ error: 'PAYLOAD_TOO_LARGE', message: 'Limit the request body to 1 MiB.' }, 413),
+});
 
 export type TenantPolicy = {
   admit: (tenant: string) => Promise<{ status: 200 | 429 | 503; remaining: number }>;
@@ -79,19 +86,21 @@ export const protectProductionMutations =
       c.header('Retry-After', admission.status === 503 ? '30' : '1');
       return c.json({ error: admission.status === 503 ? 'CIRCUIT_OPEN' : 'RATE_LIMITED' }, admission.status);
     }
-    return mutations.run(
-      { tenantId, actorId, expectedVersion: version ? Number(version) : undefined, remaining: admission.remaining },
-      async () => {
-        try {
-          await next();
-        } finally {
-          if (c.error || c.res.status >= 500 || mutations.getStore()?.failed) {
-            await policy.recordFailure(tenantId);
+    return limitMutationBody(c, () =>
+      mutations.run(
+        { tenantId, actorId, expectedVersion: version ? Number(version) : undefined, remaining: admission.remaining },
+        async () => {
+          try {
+            await next();
+          } finally {
+            if (c.error || c.res.status >= 500 || mutations.getStore()?.failed) {
+              await policy.recordFailure(tenantId);
+            }
           }
-        }
-        if (mutations.getStore()?.conflict) {
-          c.res = c.json({ error: 'VERSION_CONFLICT', message: 'Refresh the record before retrying.' }, 409);
-        }
-      },
+          if (mutations.getStore()?.conflict) {
+            c.res = c.json({ error: 'VERSION_CONFLICT', message: 'Refresh the record before retrying.' }, 409);
+          }
+        },
+      ),
     );
   };
