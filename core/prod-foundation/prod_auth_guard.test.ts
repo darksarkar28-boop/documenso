@@ -1,16 +1,14 @@
 import { parseSigned, serializeSigned } from 'hono/utils/cookie';
 import { describe, expect, it } from 'vitest';
 
-import {
-  createProdAuthGuard,
-  hashApiTokenSha512,
-  type ProdApiTokenLookupRecord,
-  signProdBearerToken,
-} from './prod_auth_guard';
+import { createProdAuthGuard, type ProdApiTokenLookupRecord, signProdBearerToken } from './prod_auth_guard';
 
 const TEST_SECRET = 'documenso-prod-signing-secret-32bytes-minimum';
-const RAW_API_KEY = `api_${crypto.randomUUID()}`;
-const HASHED_API_KEY = hashApiTokenSha512(RAW_API_KEY);
+// An independent stored-token vector catches changes to the lookup algorithm or encoding.
+// Reproduce with: printf %s api_0123456789abcdef | sha512sum
+const RAW_API_KEY = 'api_0123456789abcdef';
+const HASHED_API_KEY =
+  '6653e4add3fdcf1bfa1ff132c8ef1ba4620a19f2d08c538c6de18c2bfdd3be268ab00992d9b89077423b6fc4bfab485d56b25201d8dd2871cec49c779dd2b2ec';
 
 const MOCK_DB_API_TOKEN: ProdApiTokenLookupRecord = {
   id: 101,
@@ -91,6 +89,19 @@ describe('core/prod-foundation/prod_auth_guard', () => {
       expect(res.principal.actorId).toBe('7');
       expect(res.principal.authMethod).toBe('api_key');
       expect(res.headers['Cache-Control']).toBe('no-store');
+    }
+
+    const options = { requiredRole: 'member' as const, expectedTenantId: 'org_alpha' };
+    expect(await guard.authenticate({ apiKey: RAW_API_KEY }, options)).toMatchObject({
+      ok: true,
+      principal: { actorId: '7', teamId: 12, tenantId: 'org_alpha' },
+    });
+    for (const apiKey of ['api_0123456789abcdeg', HASHED_API_KEY, 'api_']) {
+      expect(await guard.authenticate({ apiKey }, options)).toMatchObject({
+        ok: false,
+        status: 401,
+        code: 'UNAUTHENTICATED',
+      });
     }
   });
 
