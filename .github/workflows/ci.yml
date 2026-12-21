@@ -42,7 +42,9 @@ jobs:
         run: npm run with:env -- npm exec --workspace @documenso/prisma -- prisma validate
 
       - name: Run unit tests
-        run: npm test -w @documenso/lib
+        run: |
+          npm test -w @documenso/lib
+          npm test -w @documenso/signing -- --run
 
       - name: Build app and check types
         run: npm run build -- --concurrency=1

@@ -10,6 +10,8 @@ This document defines the mandatory local and CI verification commands, 4-layer 
 4. Send `Idempotency-Key` on create and `expectedVersion` in a patch. Send the current quoted version on deletion, e.g. `If-Match: "2"`. Missing or malformed preconditions return 428. Refresh on 409, then ask the user to reconcile edits. Reuse a key only for an unchanged request. A deleted key cannot replay private data. Ledger rows remain available for reconciliation.
 5. The admission policy charges writes once for either alias. A 60-token burst refills at 30/s. Five server failures within 30 seconds open a per-tenant circuit. Honour Retry-After on 429 and 503. Monitor database errors separately. Standalone route tests must mount `protectProductionMutations(guard, postgresTenantPolicy(prisma))` before the handler and isolate their PostgreSQL tenant IDs. Use `CI=true npm run test:dev -w @documenso/app-tests -- production-studio.spec.ts` with a running application for the signed-session browser check.
 
+If timestamping is required, configure `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY` as comma-separated HTTP(S) URLs. An empty setting opts out. Invalid entries fail signing before authority selection. Never put signing secrets in public environment variables.
+
 ## Exact Local & CI Verification Commands
 
 Run every command from the repository root in a disposable development environment before marking a PR ready for review.
@@ -49,6 +51,8 @@ npm run prisma:migrate-deploy
 
 ```bash
 npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=vitest-report.json
+npm test -w @documenso/lib
+npm test -w @documenso/signing -- --run
 ```
 
 All tests must achieve a **100% pass rate** (`numTotalTests > 0`, `numFailedTests === 0`, `numPendingTests === 0`, `numTodoTests === 0`, `success === true`). Using `.skip()`, `.only()`, or `continue-on-error: true` is forbidden.

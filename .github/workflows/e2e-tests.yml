@@ -77,7 +77,18 @@ jobs:
 
       - name: Start Services
         run: |
-          npm run dx:up -- --wait --wait-timeout 240 database redis gotenberg
+          # Each shard builds the font image from external package mirrors.
+          # Retry transient pull and build failures, but require healthy services.
+          for attempt in 1 2 3; do
+            if npm run dx:up -- --wait --wait-timeout 240 database redis gotenberg; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              docker compose -f docker/development/compose.yml ps --all
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
           npm run dx:up -- inbucket
           curl --fail --silent --show-error --retry 25 --retry-connrefused --retry-delay 2 http://127.0.0.1:9000/ >/dev/null
 
