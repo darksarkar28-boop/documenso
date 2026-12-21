@@ -15,6 +15,7 @@ export type ProdPrincipal = {
 export type ProdApiTokenLookupRecord = {
   id: number;
   token: string;
+  roles?: ProdRole[];
   expires: Date | null;
   teamId: number;
   userId: number | null;
@@ -47,7 +48,8 @@ export type ProdMembershipRecord = {
 
 export type ProdAuthDependencies = {
   findApiTokenByHash: (hashedToken: string) => Promise<ProdApiTokenLookupRecord | null>;
-  findSessionMembership: (sessionToken: string) => Promise<ProdMembershipRecord | null>;
+  resolveSessionCookie?: (cookie: string) => Promise<string | null>;
+  findSessionMembership: (sessionToken: string, tenantId?: string) => Promise<ProdMembershipRecord | null>;
   getSigningSecret: () => string;
   now?: () => Date;
 };
@@ -163,6 +165,7 @@ export const verifyProdBearerToken = (
       typeof decoded.email !== 'string' ||
       !Array.isArray(decoded.roles) ||
       typeof decoded.exp !== 'number' ||
+      !Number.isSafeInteger(decoded.exp) ||
       decoded.exp * 1000 <= nowMs
     ) {
       return null;
@@ -172,6 +175,9 @@ export const verifyProdBearerToken = (
       (role): role is ProdRole => role === 'viewer' || role === 'member' || role === 'manager' || role === 'admin',
     );
 
+    if (validRoles.length !== decoded.roles.length || !validRoles.length) {
+      return null;
+    }
     return {
       tenantId: decoded.tenantId,
       actorId: decoded.actorId,
@@ -181,29 +187,6 @@ export const verifyProdBearerToken = (
   } catch {
     return null;
   }
-};
-
-const extractSessionCookie = (cookieHeader: string | null | undefined): string | null => {
-  if (!cookieHeader) {
-    return null;
-  }
-
-  const segments = cookieHeader.split(';');
-  for (const segment of segments) {
-    const [rawName, ...rest] = segment.trim().split('=');
-    if (
-      rawName === 'session_token' ||
-      rawName === '__Secure-next-auth.session-token' ||
-      rawName === 'next-auth.session-token'
-    ) {
-      const value = rest.join('=').trim();
-      if (value.length > 0) {
-        return value;
-      }
-    }
-  }
-
-  return null;
 };
 
 const hasMinimumRole = (roles: readonly ProdRole[], requiredRole: ProdRole): boolean => {
@@ -226,7 +209,7 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
     },
   ): Promise<ProdAuthResult> => {
     const signingSecret = deps.getSigningSecret();
-    if (!signingSecret || signingSecret.trim().length < 16) {
+    if (!signingSecret || signingSecret.trim().length < 32) {
       return {
         ok: false,
         status: 500,
@@ -240,12 +223,17 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
     const explicitApiKey = headers.apiKey?.trim() ?? '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const rawApiKey = explicitApiKey || (authHeader.startsWith('api_') ? authHeader : '');
-    const sessionToken = extractSessionCookie(headers.cookie);
+    const sessionToken =
+      headers.authorization == null && headers.apiKey == null && headers.cookie
+        ? deps.resolveSessionCookie
+          ? await deps.resolveSessionCookie(headers.cookie)
+          : null
+        : null;
 
     let principal: ProdPrincipal | null = null;
     const nowDate = nowFn();
 
-    if (bearerToken.startsWith('v1.')) {
+    if (headers.apiKey == null && bearerToken.startsWith('v1.')) {
       const verified = verifyProdBearerToken(bearerToken, signingSecret, nowDate.getTime());
       if (verified) {
         principal = {
@@ -258,10 +246,13 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
       }
     }
 
-    if (!principal && (rawApiKey || (bearerToken && !bearerToken.startsWith('v1.')))) {
+    if (
+      !principal &&
+      (headers.authorization == null || headers.apiKey == null) &&
+      (rawApiKey || (bearerToken && !bearerToken.startsWith('v1.')))
+    ) {
       const candidateKey = rawApiKey || bearerToken;
-      const sha512Record = await deps.findApiTokenByHash(hashApiTokenSha512(candidateKey));
-      const record = sha512Record ?? (await deps.findApiTokenByHash(hashApiTokenSha256(candidateKey)));
+      const record = await deps.findApiTokenByHash(hashApiTokenSha512(candidateKey));
 
       if (record) {
         const effectiveUser = record.user ?? record.team.organisation.owner;
@@ -273,7 +264,7 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
             tenantId: record.team.organisationId,
             actorId: String(effectiveUser.id),
             email: effectiveUser.email,
-            roles: ['member', 'manager'],
+            roles: record.roles ?? (effectiveUser.id === record.team.organisation.owner.id ? ['admin'] : ['member']),
             authMethod: 'api_key',
             teamId: record.teamId,
             organisationId: record.team.organisationId,
@@ -283,7 +274,10 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
     }
 
     if (!principal && sessionToken) {
-      const membership = await deps.findSessionMembership(sessionToken);
+      const membership = await deps.findSessionMembership(
+        sessionToken,
+        options.expectedTenantId ?? headers.requestedTenantId?.trim(),
+      );
       if (membership && !membership.disabled) {
         principal = {
           tenantId: membership.tenantId,

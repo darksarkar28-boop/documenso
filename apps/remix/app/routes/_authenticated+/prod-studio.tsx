@@ -1,47 +1,69 @@
-import { Batch1ProductionConsole } from '~/components/prod-studio/batch-1-console';
-import { Batch2ProductionConsole } from '~/components/prod-studio/batch-2-console';
-import { Batch3ProductionConsole } from '~/components/prod-studio/batch-3-console';
-import { Batch4ProductionConsole } from '~/components/prod-studio/batch-4-console';
-import { Batch5ProductionConsole } from '~/components/prod-studio/batch-5-console';
-import { Batch6ProductionConsole } from '~/components/prod-studio/batch-6-console';
-import { Batch7ProductionConsole } from '~/components/prod-studio/batch-7-console';
-import { Batch8ProductionConsole } from '~/components/prod-studio/batch-8-console';
-import { Batch9ProductionConsole } from '~/components/prod-studio/batch-9-console';
-import { Batch10ProductionConsole } from '~/components/prod-studio/batch-10-console';
-import { Batch11ProductionConsole } from '~/components/prod-studio/batch-11-console';
-import { Batch12ProductionConsole } from '~/components/prod-studio/batch-12-console';
-import { Batch13ProductionConsole } from '~/components/prod-studio/batch-13-console';
-import { Batch14ProductionConsole } from '~/components/prod-studio/batch-14-console';
-import { Batch15ProductionConsole } from '~/components/prod-studio/batch-15-console';
-import { Batch16ProductionConsole } from '~/components/prod-studio/batch-16-console';
+import { useSession } from '@documenso/lib/client-only/providers/session';
+import { useSearchParams } from 'react-router';
 
-export type ProdStudioMetaEntry = {
-  readonly title: string;
-};
+import { features } from '~/components/prod-studio/features';
+import { StudioConsole } from '~/components/prod-studio/studio-console';
 
-export function meta(): readonly ProdStudioMetaEntry[] {
-  return [{ title: 'Production Studio · Batch 1–16 — Documenso' }];
-}
+import type { Route } from './+types/prod-studio';
 
-export default function ProdStudioRoute() {
+export const meta = () => [{ title: 'Production Studio · Documenso' }];
+
+export const loader = () => ({
+  enabled: (process.env.DOCUMENSO_PROD_FEATURES ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean),
+});
+
+export default function ProdStudioRoute({ loaderData }: Route.ComponentProps) {
+  const { organisations } = useSession();
+  const [params, setParams] = useSearchParams();
+  const tenant = organisations.find((org) => org.id === params.get('organisation')) ?? organisations[0];
+  const feature =
+    features.find((item) => item.id === params.get('feature')) ??
+    features.find((item) => loaderData.enabled.includes(item.id)) ??
+    features[0];
+  if (!tenant) {
+    return <p role="status">Join an organisation to use Production Studio.</p>;
+  }
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-4 py-6">
-      <Batch1ProductionConsole />
-      <Batch2ProductionConsole />
-      <Batch3ProductionConsole />
-      <Batch4ProductionConsole />
-      <Batch5ProductionConsole />
-      <Batch6ProductionConsole />
-      <Batch7ProductionConsole />
-      <Batch8ProductionConsole />
-      <Batch9ProductionConsole />
-      <Batch10ProductionConsole />
-      <Batch11ProductionConsole />
-      <Batch12ProductionConsole />
-      <Batch13ProductionConsole />
-      <Batch14ProductionConsole />
-      <Batch15ProductionConsole />
-      <Batch16ProductionConsole />
+    <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-6">
+      <h1 className="font-semibold text-2xl">Production Studio</h1>
+      <div className="flex flex-wrap gap-4">
+        <label className="flex flex-col gap-1">
+          Organisation
+          <select
+            className="rounded border bg-background p-2"
+            value={tenant.id}
+            onChange={(e) => setParams({ organisation: e.target.value, feature: feature.id })}
+          >
+            {organisations.map((org) => (
+              <option key={org.id} value={org.id}>
+                {org.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          Feature
+          <select
+            className="max-w-full rounded border bg-background p-2"
+            value={feature.id}
+            onChange={(e) => setParams({ organisation: tenant.id, feature: e.target.value })}
+          >
+            {features.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id} · {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {loaderData.enabled.includes(feature.id) ? (
+        <StudioConsole key={JSON.stringify([tenant.id, feature.id])} activeFeature={feature} tenantId={tenant.id} />
+      ) : (
+        <p role="status">{feature.name} is unavailable in this deployment.</p>
+      )}
     </main>
   );
 }

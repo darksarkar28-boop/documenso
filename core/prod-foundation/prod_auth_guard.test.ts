@@ -1,3 +1,4 @@
+import { parseSigned, serializeSigned } from 'hono/utils/cookie';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -44,6 +45,7 @@ const createGuard = () => {
       }
       return Promise.resolve(null);
     },
+    resolveSessionCookie: async (cookie) => (await parseSigned(cookie, TEST_SECRET, 'sessionId')).sessionId || null,
     findSessionMembership: (sessionToken) => {
       if (sessionToken === 'sess_valid_admin') {
         return Promise.resolve({
@@ -152,7 +154,7 @@ describe('core/prod-foundation/prod_auth_guard', () => {
 
     const emptyRoles = await guard.authenticate(
       {
-        cookie: 'session_token=sess_empty_roles',
+        cookie: await serializeSigned('sessionId', 'sess_empty_roles', TEST_SECRET),
       },
       {
         requiredRole: 'viewer',
@@ -229,6 +231,26 @@ describe('core/prod-foundation/prod_auth_guard', () => {
     if (!tamperedRes.ok) {
       expect(tamperedRes.status).toBe(401);
       expect(tamperedRes.code).toBe('UNAUTHENTICATED');
+    }
+  });
+
+  it('requires a verified cookie and never falls back from invalid or mixed credentials', async () => {
+    const guard = createGuard();
+    const cookie = await serializeSigned('sessionId', 'sess_valid_admin', TEST_SECRET);
+    const options = { requiredRole: 'admin' as const };
+    expect(await guard.authenticate({ cookie }, options)).toMatchObject({
+      ok: true,
+      principal: { actorId: '9', authMethod: 'session_cookie' },
+    });
+    for (const headers of [
+      { cookie: 'session_token=sess_valid_admin' },
+      { cookie: 'sessionId=sess_valid_admin' },
+      { cookie: await serializeSigned('sessionId', 'sess_valid_admin', crypto.randomUUID()) },
+      { cookie, authorization: 'Bearer invalid' },
+      { cookie, apiKey: '  ' },
+      { cookie, apiKey: RAW_API_KEY, authorization: `Bearer ${RAW_API_KEY}` },
+    ]) {
+      expect(await guard.authenticate(headers, options)).toMatchObject({ ok: false, status: 401 });
     }
   });
 });

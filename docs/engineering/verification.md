@@ -2,9 +2,17 @@
 
 This document defines the mandatory local and CI verification commands, 4-layer completion bar, tracker safety rules, and evidence requirements for `darksarkar28-boop/documenso`.
 
+## Stacked deployment contract
+
+1. Use Node 24, npm 11.19.1 and PostgreSQL 15. Use a dedicated disposable database for integration tests. Start development services with `npm run dx:up`, copy `.env.example` only if `.env` is absent, run `npm ci`, then generate and migrate as below. Repeat deploy to verify idempotence. The tenant policy migration adds one bucket per active organisation. Application rollback can leave that table in place. Do not roll back usage or audit records with the application.
+2. Supply a distinct server-only `DOCUMENSO_PROD_SIGNING_SECRET` from a secret manager (at least 32 random bytes). Rotation invalidates outstanding v1 bearer tokens. Keep `NEXTAUTH_SECRET` separate for session signatures. Send only one explicit credential. Session calls must come from the configured origin and include `x-tenant-id` when the user belongs to more than one organisation.
+3. Mount each reviewed feature under `/api/v2` **after** the shared CSRF, rate and mutation middleware and **before** the tRPC catch-all. Use the same server-side feature gate for both aliases. The base PR has no downstream feature implementations. `DOCUMENSO_PROD_FEATURES` is a comma-separated Studio display list (e.g. `R33-F01,R33-F03`), default empty. It does not grant access. Enable a console only after the corresponding route is deployed. Disable the feature on the server before removing the display entry.
+4. Send `Idempotency-Key` on create and `expectedVersion` in a patch. Send the current quoted version on deletion, e.g. `If-Match: "2"`. Missing or malformed preconditions return 428. Refresh on 409, then ask the user to reconcile edits. Reuse a key only for an unchanged request. A deleted key cannot replay private data. Ledger rows remain available for reconciliation.
+5. The admission policy charges writes once for either alias. A 60-token burst refills at 30/s. Five server failures within 30 seconds open a per-tenant circuit. Honour Retry-After on 429 and 503. Monitor database errors separately. Standalone route tests must mount `protectProductionMutations(guard, postgresTenantPolicy(prisma))` before the handler and isolate their PostgreSQL tenant IDs. Use `CI=true npm run test:dev -w @documenso/app-tests -- production-studio.spec.ts` with a running application for the signed-session browser check.
+
 ## Exact Local & CI Verification Commands
 
-Run every command from the repository root (`/tmp/documenso-prod` or your local clone) before marking a PR ready for review.
+Run every command from the repository root in a disposable development environment before marking a PR ready for review.
 
 ### 1. Formatting & Lint (Biome)
 
@@ -15,19 +23,19 @@ npx biome check .
 ### 2. Strict TypeScript Typecheck
 
 ```bash
-npx tsc --noEmit --strict --verbatimModuleSyntax
+npm run typecheck -w @documenso/remix
 ```
 
 For targeted package or foundation checks:
 
 ```bash
-npx tsc --noEmit --strict --verbatimModuleSyntax -p tsconfig.json
+npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node core/prod-foundation/*.ts core/prod-batch-*/*.ts core/prod-batch-*/__tests__/*.ts
 ```
 
 ### 3. Prisma Schema Validation
 
 ```bash
-npx prisma validate --schema=packages/prisma/schema.prisma
+npm run with:env -- prisma validate --schema=packages/prisma/schema.prisma
 ```
 
 When schema models or migrations change, also regenerate the client and verify migrations apply cleanly:
@@ -40,7 +48,7 @@ npm run prisma:migrate-deploy
 ### 4. Automated Test Suite with JSON Report (Vitest)
 
 ```bash
-npx vitest run --reporter=json --outputFile=vitest-report.json
+npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=vitest-report.json
 ```
 
 All tests must achieve a **100% pass rate** (`numTotalTests > 0`, `numFailedTests === 0`, `numPendingTests === 0`, `numTodoTests === 0`, `success === true`). Using `.skip()`, `.only()`, or `continue-on-error: true` is forbidden.
