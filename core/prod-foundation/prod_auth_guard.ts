@@ -1,4 +1,5 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, webcrypto } from 'node:crypto';
+import { hashString } from '@documenso/lib/server-only/auth/hash';
 
 export type ProdRole = 'viewer' | 'member' | 'manager' | 'admin';
 
@@ -96,13 +97,8 @@ const NO_STORE_HEADERS: Record<string, string> = {
   'Content-Type': 'application/json',
 };
 
-export const hashApiTokenSha256 = (rawToken: string): string => {
-  return createHash('sha256').update(rawToken, 'utf8').digest('hex');
-};
-
-export const hashApiTokenSha512 = (rawToken: string): string => {
-  return createHash('sha512').update(rawToken, 'utf8').digest('hex');
-};
+// Use the same index as createApiToken for randomly generated Documenso API tokens.
+export const hashApiTokenSha512 = hashString;
 
 export const signProdBearerToken = (
   payload: {
@@ -119,16 +115,16 @@ export const signProdBearerToken = (
   return `v1.${encoded}.${signature}`;
 };
 
-export const verifyProdBearerToken = (
+export const verifyProdBearerToken = async (
   token: string,
   secret: string,
   nowMs: number,
-): {
+): Promise<{
   tenantId: string;
   actorId: string;
   email: string;
   roles: ProdRole[];
-} | null => {
+} | null> => {
   const parts = token.split('.');
   if (parts.length !== 3 || parts[0] !== 'v1') {
     return null;
@@ -136,15 +132,22 @@ export const verifyProdBearerToken = (
 
   const encoded = parts[1];
   const providedSig = parts[2];
-  if (!encoded || !providedSig) {
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded) || !/^[A-Za-z0-9_-]{43}$/.test(providedSig)) {
+    return null;
+  }
+  const signature = Buffer.from(providedSig, 'base64url');
+  if (signature.toString('base64url') !== providedSig) {
     return null;
   }
 
-  const expectedSig = createHmac('sha256', secret).update(encoded, 'utf8').digest('base64url');
-  const providedBuf = Buffer.from(providedSig, 'utf8');
-  const expectedBuf = Buffer.from(expectedSig, 'utf8');
-
-  if (providedBuf.length !== expectedBuf.length || !timingSafeEqual(providedBuf, expectedBuf)) {
+  const key = await webcrypto.subtle.importKey(
+    'raw',
+    Buffer.from(secret, 'utf8'),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  );
+  if (!(await webcrypto.subtle.verify('HMAC', key, signature, Buffer.from(encoded, 'ascii')))) {
     return null;
   }
 
@@ -234,7 +237,7 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
     const nowDate = nowFn();
 
     if (headers.apiKey == null && bearerToken.startsWith('v1.')) {
-      const verified = verifyProdBearerToken(bearerToken, signingSecret, nowDate.getTime());
+      const verified = await verifyProdBearerToken(bearerToken, signingSecret, nowDate.getTime());
       if (verified) {
         principal = {
           tenantId: verified.tenantId,
@@ -252,7 +255,9 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
       (rawApiKey || (bearerToken && !bearerToken.startsWith('v1.')))
     ) {
       const candidateKey = rawApiKey || bearerToken;
-      const record = await deps.findApiTokenByHash(hashApiTokenSha512(candidateKey));
+      const record = /^api_[A-Za-z0-9_-]{16,128}$/.test(candidateKey)
+        ? await deps.findApiTokenByHash(hashApiTokenSha512(candidateKey))
+        : null;
 
       if (record) {
         const effectiveUser = record.user ?? record.team.organisation.owner;

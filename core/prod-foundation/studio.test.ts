@@ -58,14 +58,23 @@ describe('Production Studio contracts', () => {
       brokenAtSequence: 0,
     });
   });
-  it('rejects non-integer expiry, expiry at the current second and an empty role set', () => {
+  it('rejects non-integer expiry, expiry at the current second and an empty role set', async () => {
     const secret = crypto.randomUUID();
     for (const exp of [1, 1.1, 2]) {
       const value = signProdBearerToken(
         { tenantId: 'a', actorId: 'sender', email: 'sender@example.org', roles: exp === 2 ? [] : ['member'], exp },
         secret,
       );
-      expect(verifyProdBearerToken(value, secret, 1000)).toBeNull();
+      expect(await verifyProdBearerToken(value, secret, 1000)).toBeNull();
     }
+  });
+
+  it('verifies only the canonical signature over the exact bearer payload', async () => {
+    const claims = { tenantId: 'org', actorId: 'sender', email: 'sender@example.org', roles: ['member'] as ['member'] };
+    const secret = crypto.randomUUID();
+    const signed = signProdBearerToken({ ...claims, exp: 2 }, secret);
+    expect(await verifyProdBearerToken(signed, secret, 1000)).toEqual(claims);
+    expect(await verifyProdBearerToken(signed, crypto.randomUUID(), 1000)).toBeNull();
+    expect(await verifyProdBearerToken(`${signed}=`, secret, 1000)).toBeNull();
   });
 });

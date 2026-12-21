@@ -1,3 +1,5 @@
+import { createApiToken } from '@documenso/lib/server-only/public-api/create-api-token';
+import { prisma } from '@documenso/prisma';
 import { seedUser } from '@documenso/prisma/seed/users';
 import { expect, test } from '@playwright/test';
 
@@ -27,4 +29,25 @@ test('studio authenticates the organisation, keeps the selected feature across r
     data: {},
   });
   expect([401, 403]).toContain(result.status());
+});
+
+test('Studio respects issued API tokens, tenant boundaries and revocation', async ({ request }) => {
+  const { user, team, organisation } = await seedUser();
+  const { id, token } = await createApiToken({
+    userId: user.id,
+    teamId: team.id,
+    tokenName: 'Studio access',
+    expiresIn: null,
+  });
+  const tryDelete = (scope: string) =>
+    request.delete('/api/v2/documenso/qes-aadhaar/document', {
+      headers: { authorization: `Bearer ${token}`, 'x-tenant-id': scope },
+    });
+  try {
+    expect((await tryDelete(organisation.id)).status()).toBe(428);
+    expect((await tryDelete(crypto.randomUUID())).status()).toBe(403);
+  } finally {
+    await prisma.apiToken.delete({ where: { id } });
+  }
+  expect((await tryDelete(organisation.id)).status()).toBe(401);
 });

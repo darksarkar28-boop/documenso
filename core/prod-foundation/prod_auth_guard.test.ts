@@ -9,7 +9,7 @@ import {
 } from './prod_auth_guard';
 
 const TEST_SECRET = 'documenso-prod-signing-secret-32bytes-minimum';
-const RAW_API_KEY = 'api_live_documenso_test_key_001';
+const RAW_API_KEY = `api_${crypto.randomUUID()}`;
 const HASHED_API_KEY = hashApiTokenSha512(RAW_API_KEY);
 
 const MOCK_DB_API_TOKEN: ProdApiTokenLookupRecord = {
