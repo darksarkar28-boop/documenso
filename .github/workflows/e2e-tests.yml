@@ -21,7 +21,7 @@ jobs:
     env:
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Copy env
         run: cp .env.example .env
@@ -33,7 +33,7 @@ jobs:
       - name: Build app
         run: npm run build -w @documenso/remix
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: remix-build
           path: apps/remix/build
@@ -66,7 +66,7 @@ jobs:
           - name: ui-6
             args: --project=ui --shard=6/6
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Copy env
         run: cp .env.example .env
@@ -77,13 +77,24 @@ jobs:
 
       - name: Start Services
         run: |
-          npm run dx:up -- --wait --wait-timeout 240 database redis gotenberg
+          # Each shard builds the font image from external package mirrors.
+          # Retry transient pull and build failures, but require healthy services.
+          for attempt in 1 2 3; do
+            if npm run dx:up -- --wait --wait-timeout 240 database redis gotenberg; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              docker compose -f docker/development/compose.yml ps --all
+              exit 1
+            fi
+            sleep "$((attempt * 10))"
+          done
           npm run dx:up -- inbucket
           curl --fail --silent --show-error --retry 25 --retry-connrefused --retry-delay 2 http://127.0.0.1:9000/ >/dev/null
 
       - uses: ./.github/actions/playwright-install
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: remix-build
           path: apps/remix/build
@@ -95,18 +106,24 @@ jobs:
         run: npm run prisma:seed
 
       - name: Run Playwright tests
-        run: npm run test:e2e -w @documenso/app-tests
+        run: |
+          export DOCUMENSO_PROD_SIGNING_SECRET="$(openssl rand -hex 32)"
+          npm run test:e2e -w @documenso/app-tests
         env:
-          E2E_PLAYWRIGHT_ARGS: ${{ matrix.args }} --workers=2
+          E2E_PLAYWRIGHT_ARGS: ${{ matrix.args }} --workers=2 --reporter=list,github,html
+          PLAYWRIGHT_HTML_OUTPUT_DIR: ${{ github.workspace }}/packages/app-tests/playwright-report
+          PLAYWRIGHT_HTML_OPEN: never
           # Use the checked-in development certificate for the production build.
           NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH: './example/cert.p12'
           DANGEROUS_BYPASS_RATE_LIMITS: 'true'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: test-results-${{ matrix.name }}
-          path: 'packages/app-tests/**/test-results/*'
+          path: |
+            packages/app-tests/playwright-report/
+            packages/app-tests/**/test-results/*
           retention-days: 7
 
   # Single required check for branch protection; shard jobs come and go as the matrix changes.

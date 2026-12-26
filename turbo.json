@@ -37,6 +37,8 @@
   },
   "globalDependencies": ["**/.env.*local"],
   "globalEnv": [
+    "DOCUMENSO_PROD_FEATURES",
+    "DOCUMENSO_PROD_SIGNING_SECRET",
     "APP_VERSION",
     "PORT",
     "NEXT_PRIVATE_ENCRYPTION_KEY",

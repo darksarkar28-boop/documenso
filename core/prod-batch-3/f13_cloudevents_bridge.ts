@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 
@@ -80,10 +81,29 @@ export type F13ServiceResult<TData> =
       latencyMs: number;
     };
 
-const isHttpsUrl = (rawUrl: string): boolean => {
+export const isAllowedWebhook = (rawUrl: string, allowedOrigins: readonly string[]) => {
   try {
-    const parsed = new URL(rawUrl);
-    return parsed.protocol === 'https:';
+    const url = new URL(rawUrl);
+    const host = url.hostname;
+    if (
+      url.protocol !== 'https:' ||
+      url.port ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      url.search ||
+      rawUrl.includes('\\')
+    ) {
+      return false;
+    }
+    if (
+      isIP(host) ||
+      !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(host) ||
+      /\.(?:localhost|local|internal|lan|home|arpa)$/.test(host)
+    ) {
+      return false;
+    }
+    return allowedOrigins.includes(url.origin);
   } catch {
     return false;
   }
@@ -149,6 +169,7 @@ export const buildSignedOutboxEnvelope = (params: {
 
 export const createF13CloudEventsBridgeService = (deps: {
   repository: FeatureStateRepository;
+  allowedOrigins?: readonly string[];
   getSigningSecret: () => string;
   resilience?: ReturnType<typeof createTenantResilienceController>;
 }) => {
@@ -188,12 +209,12 @@ export const createF13CloudEventsBridgeService = (deps: {
       };
     }
 
-    if (!isHttpsUrl(rawInput.targetWebhookUrl)) {
+    if (!isAllowedWebhook(rawInput.targetWebhookUrl, deps.allowedOrigins ?? [])) {
       return {
         ok: false,
         status: 422,
-        code: 'NON_HTTPS_TARGET_URL',
-        message: 'Target webhook URL must use the HTTPS scheme',
+        code: 'WEBHOOK_ORIGIN_DENIED',
+        message: 'Select an approved HTTPS destination with no credentials, query or fragment',
         latencyMs: measureServerLatencyMs(startMark),
       };
     }

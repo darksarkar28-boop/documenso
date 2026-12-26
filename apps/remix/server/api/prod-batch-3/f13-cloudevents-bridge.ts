@@ -15,10 +15,12 @@ export const F13_ROADMAP_ALIAS_PATH = '/documenso/r03-cloudevents-durable-workfl
 export const createF13CloudEventsBridgeRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
+  allowedOrigins?: readonly string[];
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF13CloudEventsBridgeService({
     repository: deps.repository,
+    allowedOrigins: deps.allowedOrigins,
     getSigningSecret: deps.getSigningSecret,
   });
 
