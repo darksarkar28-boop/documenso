@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   createF15CiQualitySuiteService,
@@ -8,6 +7,7 @@ import {
   f15UpdateSchema,
 } from '../../../../../core/prod-batch-3/f15_ci_quality_suite';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 export const F15_DEDICATED_BASE_PATH = '/documenso/ci-quality-suite';
 export const F15_ROADMAP_ALIAS_PATH = '/documenso/automated-contract-load-regression-ci-suite';
@@ -157,7 +157,7 @@ export const createF15CiQualitySuiteRoute = (deps: {
       );
     });
 
-    sub.get('/:id/events', async (c) => {
+    sub.get('/:id/events', progressStream(deps, 'R33-F15'), async (c) => {
       const auth = await authenticateRequest(c, 'viewer');
       if (!auth.ok) {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
