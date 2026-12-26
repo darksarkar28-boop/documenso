@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   createF06DynamicFieldsService,
@@ -8,6 +7,7 @@ import {
   f06UpdateSchema,
 } from '../../../../../core/prod-batch-2/f06_dynamic_fields';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 export const F06_DEDICATED_BASE_PATH = '/documenso/dynamic-fields';
 export const F06_ROADMAP_ALIAS_PATH = '/documenso/dynamic-conditional-calculated-fields';
@@ -155,7 +155,7 @@ export const createF06DynamicFieldsRoute = (deps: {
       );
     });
 
-    sub.get('/:id/events', async (c) => {
+    sub.get('/:id/events', progressStream(deps, 'R33-F06'), async (c) => {
       const auth = await authenticateRequest(c, 'viewer');
       if (!auth.ok) {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
