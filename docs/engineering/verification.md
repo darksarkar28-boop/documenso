@@ -1,0 +1,131 @@
+# Engineering Verification & 4-Layer Completion Standard
+
+This document defines the mandatory local and CI verification commands, 4-layer completion bar, tracker safety rules, and evidence requirements for `darksarkar28-boop/documenso`.
+
+## Stacked deployment contract
+
+The `/api/v2/documenso/*` control routes accept up to 1 MiB per mutation, measured in bytes. Larger bodies return HTTP 413 with `PAYLOAD_TOO_LARGE` before JSON validation. Send binary uploads through the files API and reference the resulting resource in the control request. Split bulk metadata into smaller batches with distinct idempotency keys.
+
+1. Use Node 24, npm 11.19.1 and PostgreSQL 15. Use a dedicated disposable database for integration tests. Start development services with `npm run dx:up`, copy `.env.example` only if `.env` is absent, run `npm ci`, then generate and migrate as below. Repeat deploy to verify idempotence. The tenant policy migration adds one bucket per active organisation. Application rollback can leave that table in place. Do not roll back usage or audit records with the application.
+2. Supply a distinct server-only `DOCUMENSO_PROD_SIGNING_SECRET` from a secret manager (at least 32 random bytes). Rotation invalidates outstanding v1 bearer tokens. Keep `NEXTAUTH_SECRET` separate for session signatures. Send only one explicit credential. Session calls must come from the configured origin and include `x-tenant-id` when the user belongs to more than one organisation.
+3. Mount each reviewed feature under `/api/v2` **after** the shared CSRF, rate and mutation middleware and **before** the tRPC catch-all. Use the same server-side feature gate for both aliases. The base PR has no downstream feature implementations. `DOCUMENSO_PROD_FEATURES` is a comma-separated Studio display list (e.g. `R33-F01,R33-F03`), default empty. It does not grant access. Enable a console only after the corresponding route is deployed. Disable the feature on the server before removing the display entry.
+4. Send `Idempotency-Key` on create and `expectedVersion` in a patch. Send the current quoted version on deletion, e.g. `If-Match: "2"`. Missing or malformed preconditions return 428. Refresh on 409, then ask the user to reconcile edits. Reuse a key only for an unchanged request. A deleted key cannot replay private data. Ledger rows remain available for reconciliation.
+5. The admission policy charges writes once for either alias. A 60-token burst refills at 30/s. Five server failures within 30 seconds open a per-tenant circuit. Honour Retry-After on 429 and 503. Monitor database errors separately. Standalone route tests must mount `protectProductionMutations(guard, postgresTenantPolicy(prisma))` before the handler and isolate their PostgreSQL tenant IDs. Use `CI=true npm run test:dev -w @documenso/app-tests -- production-studio.spec.ts` with a running application for the signed-session browser check.
+
+If timestamping is required, configure `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY` as comma-separated HTTP(S) URLs. An empty setting opts out. Invalid entries fail signing before authority selection. Never put signing secrets in public environment variables.
+
+## Exact Local & CI Verification Commands
+
+Run every command from the repository root in a disposable development environment before marking a PR ready for review.
+
+### 1. Formatting & Lint (Biome)
+
+```bash
+npx biome check .
+```
+
+### 2. Strict TypeScript Typecheck
+
+```bash
+npm run typecheck -w @documenso/remix
+```
+
+For targeted package or foundation checks:
+
+```bash
+npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node core/prod-foundation/*.ts core/prod-batch-*/*.ts core/prod-batch-*/__tests__/*.ts
+```
+
+### 3. Prisma Schema Validation
+
+```bash
+npm run with:env -- prisma validate --schema=packages/prisma/schema.prisma
+```
+
+When schema models or migrations change, also regenerate the client and verify migrations apply cleanly:
+
+```bash
+npm run prisma:generate
+npm run prisma:migrate-deploy
+```
+
+### 4. Automated Test Suite with JSON Report (Vitest)
+
+```bash
+npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=vitest-report.json
+npm test -w @documenso/lib
+npm test -w @documenso/signing -- --run
+```
+
+All tests must achieve a **100% pass rate** (`numTotalTests > 0`, `numFailedTests === 0`, `numPendingTests === 0`, `numTodoTests === 0`, `success === true`). Using `.skip()`, `.only()`, or `continue-on-error: true` is forbidden.
+
+### 5. PR Evidence Gate (`verify-pr-evidence.mjs`)
+
+Generate the branch diff against `main`, save the PR body to a file, and run the automated evidence gate:
+
+```bash
+git diff origin/main...HEAD > pr.diff
+node scripts/ci/verify-pr-evidence.mjs \
+  --pr-body pr-body.md \
+  --diff pr.diff \
+  --test-report vitest-report.json
+```
+
+The gate fails closed if any of the following occur:
+- Missing required PR body sections (`## Acceptance Evidence`, `## Before-Fix / Negative-Case Proof`, `## Verification Commands & Results`, `## Checklist`).
+- Fewer than 8 checked checklist items (`- [x]`) or any unchecked item (`- [ ]`).
+- Empty or stubbed before-fix / negative-case proof (< 20 characters).
+- Forbidden auto-close keywords targeting master trackers (`#1` or `#2`).
+- Diff introduces `continue-on-error: true` in `.github/workflows/`, skipped/focused tests (`it.skip`, `test.skip`, `describe.skip`, `.only`), unresolved `TODO`/`FIXME` in non-test source files, spoofable identity/role headers (`x-actor-roles`, `x-actor-permissions`) in API handlers, or weak/non-cryptographic hashes (`fnv1a`, `2166136261`, `16777619`, `createHash('md5')`).
+- Test report JSON is invalid, has zero tests, has failed/pending/todo tests, or fails to reach 100% pass rate.
+
+## 4-Layer 100% Completion Checklist
+
+Every production feature or subsystem must satisfy all four layers before a PR leaves Draft status.
+
+### Layer 1 — Persistence & Schema (Prisma + SQL Migrations)
+- Real relational models in `packages/prisma/schema.prisma` with corresponding SQL migrations under `packages/prisma/migrations/`.
+- Proper primary keys, foreign keys, tenant-scoped composite indexes, and uniqueness constraints.
+- Zero volatile in-memory `Map`, `Set`, or module-level array adapters backing production API routes.
+
+### Layer 2 — Domain Engine, Cryptography & Invariants
+- Cryptographic operations use Node.js built-in `node:crypto` (`createHash('sha256' | 'sha512')`, `createHmac('sha256', ...)`, `timingSafeEqual`, `randomBytes`, authenticated encryption where needed). No FNV-1a, MD5, or hardcoded signing secrets.
+- Strict tenant isolation enforced on every read, write, list, and delete query.
+- Optimistic concurrency control (versioned CAS / `updateMany` with `version` guard) on mutable aggregate roots.
+- Immutable append-only usage/audit ledgers for billable or compliance-sensitive events.
+- Explicit DAG cycle detection on workflow, approval, or dependency graphs before persistence.
+- Standardized event emission via CloudEvents envelopes and Server-Sent Events (SSE) streams where real-time updates apply.
+
+### Layer 3 — Authentication, Authorization & API Surface
+- Every production API endpoint authenticates through the centralized server-side DB `ApiToken`, session cookie, or signed HMAC bearer guard in `core/prod-foundation/prod_auth_guard.ts` (wired via `apps/remix/server/api/prod-auth-guard.ts`).
+- Raw client headers (`x-tenant-id`, `x-actor-id`, `x-actor-roles`, `x-actor-permissions`) are never trusted as identity or privilege sources; any `x-tenant-id` mismatch against the authenticated principal returns `403 TENANT_HEADER_MISMATCH`.
+- Dedicated Zod-validated request/response schemas and route handlers with explicit HTTP status codes and `Cache-Control: no-store` on auth responses.
+- Stable slug aliases and backwards-compatible route bindings where public or team-scoped URLs are exposed.
+
+### Layer 4 — Interactive UI & End-to-End Verification
+- Mounted, interactive React Router CRUD UI routes under `apps/remix/app/routes/_authenticated+/` wired to live backend endpoints (no dead links, mock stubs, or unmounted orphan components).
+- Positive tests verifying full create/read/update/delete lifecycles and domain invariants.
+- Negative tests verifying unauthenticated access (`401`), cross-tenant access (`403`), insufficient role (`403`), spoofed header rejection (`403`), stale optimistic-lock version conflicts (`409`), cyclic DAG rejection (`400`/`422`), and invalid Zod payloads (`400`).
+
+## Tracker Safety Rules
+
+Master tracking issues (`#1` and `#2`) coordinate multi-PR delivery waves and must **never** be auto-closed by individual pull requests.
+
+- **Allowed**: `Part of #1`, `Part of #2`, `Refs #1`, `Refs #2`.
+- **Forbidden**: `Closes #1`, `Close #1`, `Closed #1`, `Fixes #1`, `Fix #1`, `Fixed #1`, `Resolves #1`, `Resolve #1`, `Resolved #1` (and the same for `#2`).
+
+`scripts/ci/verify-pr-evidence.mjs` enforces this rule automatically on every PR body.
+
+## Mandatory Before-Fix & Negative-Case Proof
+
+Every PR must include concrete, reproducible proof in `## Before-Fix / Negative-Case Proof`:
+1. **Before-Fix Proof** (for bug fixes and hardening PRs): The exact failing command, test output, or reproduction payload observed before the patch.
+2. **Negative-Case Proof** (for all PRs): Exact test cases and commands demonstrating that unauthorized callers, cross-tenant requests, spoofed identity/role headers, malformed inputs, and invariant violations fail safely with the expected status/error code.
+
+## Collection validation and dependency checks
+
+Run `npm ci` with lifecycle scripts enabled. The root postinstall must apply both patches or installation fails. The Docker build and runtime stages copy the patches before installing dependencies. Run `npx vitest run --config core/prod-foundation/vitest.config.ts validation-limits.test.ts` after changing validation dependencies.
+
+The application still uses Zod 3.25.76. The local patch rejects oversized bounded arrays before element validation, rejects oversized v3 sets, and checks the error count between batches of up to 64 elements in asynchronous array validation. Synchronous validation checks between elements. A single element can emit multiple issues. Keep request size limits in place. The regression tests exercise CommonJS and ESM, including the embedded v4 array parser. Installations with scripts disabled lack this protection.
+
+Run `npm audit --audit-level=high` and repeat with `--omit=dev`. The version scanner continues to flag Zod, Inngest and the Plain SDK for GHSA-mrhx-c7xc-m3w5. Track the migration of all consumers to a supported patched release. Remove the backport only after verifying both module formats and the service contracts. The CLI installer requires the updated tar extraction API in inngest-cli 1.58.1 or newer.

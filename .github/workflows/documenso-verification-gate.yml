@@ -1,0 +1,135 @@
+name: Documenso Verification Gate
+
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - synchronize
+      - reopened
+      - ready_for_review
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documenso-verification-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  policy:
+    name: Documenso Policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Verify PR Evidence and Diff Policy
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          printf '%s' "$PR_BODY" > /tmp/pr-body.md
+          git diff "${BASE_SHA}...${HEAD_SHA}" > /tmp/pr.diff
+          node scripts/ci/verify-pr-evidence.mjs --pr-body /tmp/pr-body.md --diff /tmp/pr.diff
+
+      - name: Verify Push Diff Policy
+        if: github.event_name != 'pull_request'
+        run: |
+          git diff HEAD~1..HEAD > /tmp/push.diff || true
+          if [ -s /tmp/push.diff ]; then
+            node scripts/ci/verify-pr-evidence.mjs --diff /tmp/push.diff
+          fi
+
+  verification-gate:
+    name: Documenso Verification Gate
+    needs:
+      - policy
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: documenso
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: documenso
+        ports:
+          - 54320:5432
+        options: >-
+          --health-cmd "pg_isready -U documenso -d documenso"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    permissions:
+      contents: read
+    steps:
+      - name: Require Policy Job Success
+        if: needs.policy.result != 'success'
+        run: |
+          echo "Policy job did not succeed (result=${{ needs.policy.result }})"
+          exit 1
+
+      - name: Harden Runner
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install frozen dependencies
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+          HUSKY: '0'
+        run: |
+          cp .env.example .env
+          npm ci
+          npm run prisma:generate
+
+      - name: Lint and format check (Biome)
+        run: npm run lint
+
+      - name: Validate Prisma schema
+        run: |
+          npm run with:env -- npm exec --workspace @documenso/prisma -- prisma validate
+          npm run prisma:migrate-deploy
+          npm run prisma:migrate-deploy
+
+      - name: Typecheck production foundation and batches
+        run: npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node core/prod-foundation/*.ts core/prod-batch-*/*.ts core/prod-batch-*/__tests__/*.ts
+
+      - name: Run Policy, Auth Guard, and Production Feature Tests (JSON Report)
+        run: |
+          npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
+          node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
