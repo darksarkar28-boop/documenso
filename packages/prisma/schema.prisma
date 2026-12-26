@@ -2892,3 +2892,12 @@ model DocumensoAutonomousNlAiF80 {
   @@index([tenant_id, status, created_at])
   @@map("documenso_autonomous_nl_ai_f80")
 }
+
+model DocumensoProdTenantLimit {
+  tenantId   String   @id @map("tenant_id")
+  tokens     Float
+  refilledAt DateTime @map("refilled_at") @db.Timestamptz(3)
+  failures   DateTime[] @default([]) @db.Timestamptz(3)
+
+  @@map("documenso_prod_tenant_limits")
+}

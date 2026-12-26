@@ -6,6 +6,7 @@ import {
   type AuditTransition,
   appendAuditTransition,
   type CloudEventEnvelope,
+  canonicalJson,
   computePayloadHash,
   createCloudEvent,
   createTenantResilienceController,
@@ -23,13 +24,13 @@ export const F11_EVENT_TYPE = 'com.signet.r33.r07_telemetry_error_usage_metering
 export const f11TraceSchema = z.object({
   traceId: z.string().min(1).max(128),
   statusCode: z.number().int().min(100).max(599),
-  latencyMs: z.number().nonnegative(),
-  costUsd: z.number().nonnegative(),
-  baselineCostUsd: z.number().nonnegative(),
+  latencyMs: z.number().finite().nonnegative(),
+  costUsd: z.number().finite().nonnegative(),
+  baselineCostUsd: z.number().finite().nonnegative(),
 });
 
 export const f11CreateSchema = z.object({
-  serviceName: z.string().min(1).max(128),
+  serviceName: z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/),
   windowMinutes: z.number().int().min(1).max(1440),
   headSampleRate: z.number().min(0).max(1).default(0.1),
   errorBudgetTargetPct: z.number().min(90).max(99.999).default(99.9),
@@ -179,6 +180,9 @@ export const evaluateAdaptiveSampling = (traces: F11TraceInput[], config: F11Sam
       droppedTraces += 1;
     }
 
+    if (!kept) {
+      continue;
+    }
     sampledTraces.push({
       traceId: trace.traceId,
       statusCode: trace.statusCode,
@@ -252,7 +256,11 @@ export const createF11TelemetrySloService = (deps: {
       };
     }
 
-    const evaluation = evaluateAdaptiveSampling(rawInput.traces, {
+    const safeTraces = rawInput.traces.map((trace) => ({
+      ...trace,
+      traceId: hmacSha256Hex(canonicalJson(['trace', principal.tenantId, trace.traceId]), deps.getSigningSecret()),
+    }));
+    const evaluation = evaluateAdaptiveSampling(safeTraces, {
       headSampleRate: rawInput.headSampleRate,
       errorBudgetTargetPct: rawInput.errorBudgetTargetPct,
       latencyThresholdMs: rawInput.latencyThresholdMs,
@@ -556,4 +564,18 @@ export const createF11TelemetrySloService = (deps: {
     deleteWindow,
     formatSseForWindow,
   };
+};
+
+export const windowMetrics = (windows: readonly F11PayloadState[]) => {
+  const totals = windows.reduce(
+    (acc, { evaluation }) => ({
+      requests: acc.requests + evaluation.totalTraces,
+      errors: acc.errors + evaluation.errorCount,
+      breaches: acc.breaches + Number(evaluation.sloBreached),
+    }),
+    { requests: 0, errors: 0, breaches: 0 },
+  );
+  return Object.entries(totals)
+    .map(([name, value]) => `# TYPE documenso_window_${name} gauge\ndocumenso_window_${name} ${value}\n`)
+    .join('');
 };

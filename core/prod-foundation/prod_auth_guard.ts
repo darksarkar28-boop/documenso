@@ -1,4 +1,5 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, webcrypto } from 'node:crypto';
+import { hashString } from '@documenso/lib/server-only/auth/hash';
 
 export type ProdRole = 'viewer' | 'member' | 'manager' | 'admin';
 
@@ -15,6 +16,7 @@ export type ProdPrincipal = {
 export type ProdApiTokenLookupRecord = {
   id: number;
   token: string;
+  roles?: ProdRole[];
   expires: Date | null;
   teamId: number;
   userId: number | null;
@@ -47,7 +49,8 @@ export type ProdMembershipRecord = {
 
 export type ProdAuthDependencies = {
   findApiTokenByHash: (hashedToken: string) => Promise<ProdApiTokenLookupRecord | null>;
-  findSessionMembership: (sessionToken: string) => Promise<ProdMembershipRecord | null>;
+  resolveSessionCookie?: (cookie: string) => Promise<string | null>;
+  findSessionMembership: (sessionToken: string, tenantId?: string) => Promise<ProdMembershipRecord | null>;
   getSigningSecret: () => string;
   now?: () => Date;
 };
@@ -94,13 +97,8 @@ const NO_STORE_HEADERS: Record<string, string> = {
   'Content-Type': 'application/json',
 };
 
-export const hashApiTokenSha256 = (rawToken: string): string => {
-  return createHash('sha256').update(rawToken, 'utf8').digest('hex');
-};
-
-export const hashApiTokenSha512 = (rawToken: string): string => {
-  return createHash('sha512').update(rawToken, 'utf8').digest('hex');
-};
+// Use the same index as createApiToken for randomly generated Documenso API tokens.
+export const hashApiTokenSha512 = hashString;
 
 export const signProdBearerToken = (
   payload: {
@@ -117,16 +115,16 @@ export const signProdBearerToken = (
   return `v1.${encoded}.${signature}`;
 };
 
-export const verifyProdBearerToken = (
+export const verifyProdBearerToken = async (
   token: string,
   secret: string,
   nowMs: number,
-): {
+): Promise<{
   tenantId: string;
   actorId: string;
   email: string;
   roles: ProdRole[];
-} | null => {
+} | null> => {
   const parts = token.split('.');
   if (parts.length !== 3 || parts[0] !== 'v1') {
     return null;
@@ -134,15 +132,22 @@ export const verifyProdBearerToken = (
 
   const encoded = parts[1];
   const providedSig = parts[2];
-  if (!encoded || !providedSig) {
+  if (!/^[A-Za-z0-9_-]+$/.test(encoded) || !/^[A-Za-z0-9_-]{43}$/.test(providedSig)) {
+    return null;
+  }
+  const signature = Buffer.from(providedSig, 'base64url');
+  if (signature.toString('base64url') !== providedSig) {
     return null;
   }
 
-  const expectedSig = createHmac('sha256', secret).update(encoded, 'utf8').digest('base64url');
-  const providedBuf = Buffer.from(providedSig, 'utf8');
-  const expectedBuf = Buffer.from(expectedSig, 'utf8');
-
-  if (providedBuf.length !== expectedBuf.length || !timingSafeEqual(providedBuf, expectedBuf)) {
+  const key = await webcrypto.subtle.importKey(
+    'raw',
+    Buffer.from(secret, 'utf8'),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  );
+  if (!(await webcrypto.subtle.verify('HMAC', key, signature, Buffer.from(encoded, 'ascii')))) {
     return null;
   }
 
@@ -163,6 +168,7 @@ export const verifyProdBearerToken = (
       typeof decoded.email !== 'string' ||
       !Array.isArray(decoded.roles) ||
       typeof decoded.exp !== 'number' ||
+      !Number.isSafeInteger(decoded.exp) ||
       decoded.exp * 1000 <= nowMs
     ) {
       return null;
@@ -172,6 +178,9 @@ export const verifyProdBearerToken = (
       (role): role is ProdRole => role === 'viewer' || role === 'member' || role === 'manager' || role === 'admin',
     );
 
+    if (validRoles.length !== decoded.roles.length || !validRoles.length) {
+      return null;
+    }
     return {
       tenantId: decoded.tenantId,
       actorId: decoded.actorId,
@@ -181,29 +190,6 @@ export const verifyProdBearerToken = (
   } catch {
     return null;
   }
-};
-
-const extractSessionCookie = (cookieHeader: string | null | undefined): string | null => {
-  if (!cookieHeader) {
-    return null;
-  }
-
-  const segments = cookieHeader.split(';');
-  for (const segment of segments) {
-    const [rawName, ...rest] = segment.trim().split('=');
-    if (
-      rawName === 'session_token' ||
-      rawName === '__Secure-next-auth.session-token' ||
-      rawName === 'next-auth.session-token'
-    ) {
-      const value = rest.join('=').trim();
-      if (value.length > 0) {
-        return value;
-      }
-    }
-  }
-
-  return null;
 };
 
 const hasMinimumRole = (roles: readonly ProdRole[], requiredRole: ProdRole): boolean => {
@@ -226,7 +212,7 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
     },
   ): Promise<ProdAuthResult> => {
     const signingSecret = deps.getSigningSecret();
-    if (!signingSecret || signingSecret.trim().length < 16) {
+    if (!signingSecret || signingSecret.trim().length < 32) {
       return {
         ok: false,
         status: 500,
@@ -240,13 +226,18 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
     const explicitApiKey = headers.apiKey?.trim() ?? '';
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const rawApiKey = explicitApiKey || (authHeader.startsWith('api_') ? authHeader : '');
-    const sessionToken = extractSessionCookie(headers.cookie);
+    const sessionToken =
+      headers.authorization == null && headers.apiKey == null && headers.cookie
+        ? deps.resolveSessionCookie
+          ? await deps.resolveSessionCookie(headers.cookie)
+          : null
+        : null;
 
     let principal: ProdPrincipal | null = null;
     const nowDate = nowFn();
 
-    if (bearerToken.startsWith('v1.')) {
-      const verified = verifyProdBearerToken(bearerToken, signingSecret, nowDate.getTime());
+    if (headers.apiKey == null && bearerToken.startsWith('v1.')) {
+      const verified = await verifyProdBearerToken(bearerToken, signingSecret, nowDate.getTime());
       if (verified) {
         principal = {
           tenantId: verified.tenantId,
@@ -258,10 +249,15 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
       }
     }
 
-    if (!principal && (rawApiKey || (bearerToken && !bearerToken.startsWith('v1.')))) {
+    if (
+      !principal &&
+      (headers.authorization == null || headers.apiKey == null) &&
+      (rawApiKey || (bearerToken && !bearerToken.startsWith('v1.')))
+    ) {
       const candidateKey = rawApiKey || bearerToken;
-      const sha512Record = await deps.findApiTokenByHash(hashApiTokenSha512(candidateKey));
-      const record = sha512Record ?? (await deps.findApiTokenByHash(hashApiTokenSha256(candidateKey)));
+      const record = /^api_[A-Za-z0-9_-]{16,128}$/.test(candidateKey)
+        ? await deps.findApiTokenByHash(hashApiTokenSha512(candidateKey))
+        : null;
 
       if (record) {
         const effectiveUser = record.user ?? record.team.organisation.owner;
@@ -273,7 +269,7 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
             tenantId: record.team.organisationId,
             actorId: String(effectiveUser.id),
             email: effectiveUser.email,
-            roles: ['member', 'manager'],
+            roles: record.roles ?? (effectiveUser.id === record.team.organisation.owner.id ? ['admin'] : ['member']),
             authMethod: 'api_key',
             teamId: record.teamId,
             organisationId: record.team.organisationId,
@@ -283,7 +279,10 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
     }
 
     if (!principal && sessionToken) {
-      const membership = await deps.findSessionMembership(sessionToken);
+      const membership = await deps.findSessionMembership(
+        sessionToken,
+        options.expectedTenantId ?? headers.requestedTenantId?.trim(),
+      );
       if (membership && !membership.disabled) {
         principal = {
           tenantId: membership.tenantId,

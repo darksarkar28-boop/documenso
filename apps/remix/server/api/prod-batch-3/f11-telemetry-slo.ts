@@ -5,8 +5,10 @@ import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/pr
 import {
   createF11TelemetrySloService,
   F11_FEATURE_CODE,
+  type F11PayloadState,
   f11CreateSchema,
   f11UpdateSchema,
+  windowMetrics,
 } from '../../../../../core/prod-batch-3/f11_telemetry_slo';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
 
@@ -127,6 +129,18 @@ export const createF11TelemetrySloRoute = (deps: {
         200 as ContentfulStatusCode,
         auth.headers,
       );
+    });
+
+    sub.get('/metrics', async (c) => {
+      const auth = await authenticateRequest(c, 'admin');
+      if (!auth.ok) {
+        return c.json({ error: auth.code }, auth.status, auth.headers);
+      }
+      const rows = await deps.repository.listByTenant(auth.principal.tenantId, 100);
+      return c.body(windowMetrics(rows.map((row) => row.payload_json as F11PayloadState)), 200, {
+        'Cache-Control': 'no-store',
+        'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
+      });
     });
 
     sub.get('/:id', async (c) => {

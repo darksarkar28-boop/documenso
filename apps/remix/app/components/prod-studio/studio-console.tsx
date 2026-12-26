@@ -1,13 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { formatPath } from '@documenso/lib/constants/app';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { StudioFeature } from './features';
 import {
-  BATCH_13_FEATURES,
-  type Batch13FeatureId,
-  type Batch13FeatureMetadata,
-  type Batch13HttpMethod,
-  type Batch13Record,
-  type Batch13RequestOptions,
-  type Batch13UiState,
-  buildBatch13RequestInit,
+  buildStudioRequestInit,
   DEGRADED_BANNER_CLASS,
   type EditingTarget,
   ERROR_BANNER_CLASS,
@@ -16,79 +11,91 @@ import {
   isRecordObject,
   LOADING_BOX_CLASS,
   type MutationFeedback,
-  type ParseBatch13ResponseInput,
   PRIMARY_BUTTON_CLASS,
-  parseBatch13UiState,
+  parseStudioUiState,
   ROW_DELETE_BUTTON_CLASS,
   ROW_UPDATE_BUTTON_CLASS,
   readResponseJsonSafe,
   SECONDARY_BUTTON_CLASS,
+  type StudioRecord,
+  type StudioUiState,
   truncateChecksum,
-} from './batch-13-state';
+} from './studio-state';
 
-export {
-  BATCH_13_FEATURES,
-  type Batch13FeatureId,
-  type Batch13FeatureMetadata,
-  type Batch13HttpMethod,
-  type Batch13Record,
-  type Batch13RequestOptions,
-  type Batch13UiState,
-  buildBatch13RequestInit,
-  type ParseBatch13ResponseInput,
-  parseBatch13UiState,
-};
+export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: StudioFeature; tenantId: string }) => {
+  const [issued, setIssued] = useState('');
+  useEffect(() => {
+    if (!issued) {
+      return;
+    }
+    const timer = setTimeout(() => setIssued(''), 60000);
+    return () => clearTimeout(timer);
+  }, [issued]);
 
-export function Batch13ProductionConsole() {
-  const [selectedFeatureId, setSelectedFeatureId] = useState<Batch13FeatureId>('R33-F61');
+  const showCredential = (body: unknown) => {
+    if (isRecordObject(body)) {
+      const value = body.issuedKey ?? body.embeddedToken;
+      if (typeof value === 'string') {
+        setIssued(value);
+      }
+    }
+  };
+
+  const request = useRef<AbortController | null>(null);
   const [useAliasPath, setUseAliasPath] = useState<boolean>(false);
-  const [apiKey, setApiKey] = useState<string>('');
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateIdempotencyKey('R33-F61'));
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateIdempotencyKey(activeFeature.id));
   const [createPayloadText, setCreatePayloadText] = useState<string>(() =>
-    JSON.stringify(BATCH_13_FEATURES[0].defaultCreatePayload, null, 2),
+    JSON.stringify(
+      typeof activeFeature.defaultCreatePayload === 'function'
+        ? activeFeature.defaultCreatePayload(tenantId)
+        : activeFeature.defaultCreatePayload,
+      null,
+      2,
+    ),
   );
-  const [uiState, setUiState] = useState<Batch13UiState>(() => parseBatch13UiState({ isLoading: true }));
+  const [uiState, setUiState] = useState<StudioUiState>(() => parseStudioUiState({ isLoading: true }));
   const [mutationBusy, setMutationBusy] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<MutationFeedback | null>(null);
   const [editingTarget, setEditingTarget] = useState<EditingTarget | null>(null);
 
-  const activeFeature = BATCH_13_FEATURES.find((feature) => feature.id === selectedFeatureId) ?? BATCH_13_FEATURES[0];
-  const activeEndpoint = useAliasPath ? activeFeature.aliasPath : activeFeature.apiPath;
+  const activeEndpoint = formatPath(useAliasPath ? activeFeature.aliasPath : activeFeature.apiPath);
 
   const fetchRecords = useCallback(async () => {
-    setUiState(parseBatch13UiState({ isLoading: true }));
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setUiState(parseStudioUiState({ isLoading: true }));
     try {
-      const response = await fetch(
-        activeEndpoint,
-        buildBatch13RequestInit({
+      const response = await fetch(activeEndpoint, {
+        signal: controller.signal,
+        ...buildStudioRequestInit({
           method: 'GET',
-          apiKey,
+          tenantId,
         }),
-      );
+      });
       const body = await readResponseJsonSafe(response);
+      if (controller.signal.aborted) {
+        return;
+      }
       setUiState(
-        parseBatch13UiState({
+        parseStudioUiState({
           httpStatus: response.status,
           body,
         }),
       );
     } catch (error) {
+      if (controller.signal.aborted) {
+        return;
+      }
       const message = error instanceof Error ? error.message : 'Network error while fetching records.';
-      setUiState(parseBatch13UiState({ networkError: message }));
+      setUiState(parseStudioUiState({ networkError: message }));
     }
-  }, [activeEndpoint, apiKey]);
+  }, [activeEndpoint, tenantId]);
 
   useEffect(() => {
     void fetchRecords();
+    return () => request.current?.abort();
   }, [fetchRecords]);
-
-  const handleSelectFeature = (feature: Batch13FeatureMetadata) => {
-    setSelectedFeatureId(feature.id);
-    setCreatePayloadText(JSON.stringify(feature.defaultCreatePayload, null, 2));
-    setIdempotencyKey(generateIdempotencyKey(feature.id));
-    setEditingTarget(null);
-    setFeedback(null);
-  };
 
   const handleCreateRecord = async () => {
     let parsedPayload: unknown;
@@ -102,14 +109,15 @@ export function Batch13ProductionConsole() {
       return;
     }
 
+    setIssued('');
     setMutationBusy(true);
     setFeedback(null);
     try {
       const response = await fetch(
         activeEndpoint,
-        buildBatch13RequestInit({
+        buildStudioRequestInit({
           method: 'POST',
-          apiKey,
+          tenantId,
           idempotencyKey,
           body: parsedPayload,
         }),
@@ -128,6 +136,7 @@ export function Batch13ProductionConsole() {
         return;
       }
 
+      showCredential(body);
       setFeedback({
         tone: 'success',
         message: `Created record via ${activeEndpoint} (Idempotency-Key: ${idempotencyKey}).`,
@@ -142,7 +151,7 @@ export function Batch13ProductionConsole() {
     }
   };
 
-  const handleStartEdit = (record: Batch13Record) => {
+  const handleStartEdit = (record: StudioRecord) => {
     setEditingTarget({
       id: record.id,
       expectedVersion: record.version,
@@ -175,14 +184,15 @@ export function Batch13ProductionConsole() {
       return;
     }
 
+    setIssued('');
     setMutationBusy(true);
     setFeedback(null);
     try {
       const response = await fetch(
         `${activeEndpoint}/${encodeURIComponent(editingTarget.id)}`,
-        buildBatch13RequestInit({
+        buildStudioRequestInit({
           method: 'PATCH',
-          apiKey,
+          tenantId,
           body: {
             ...parsedPatch,
             expectedVersion: editingTarget.expectedVersion,
@@ -203,6 +213,7 @@ export function Batch13ProductionConsole() {
         return;
       }
 
+      showCredential(body);
       setFeedback({
         tone: 'success',
         message: `Updated ${editingTarget.id} (expectedVersion ${editingTarget.expectedVersion}).`,
@@ -217,15 +228,17 @@ export function Batch13ProductionConsole() {
     }
   };
 
-  const handleSoftDelete = async (record: Batch13Record) => {
+  const handleSoftDelete = async (record: StudioRecord) => {
+    setIssued('');
     setMutationBusy(true);
     setFeedback(null);
     try {
       const response = await fetch(
         `${activeEndpoint}/${encodeURIComponent(record.id)}`,
-        buildBatch13RequestInit({
+        buildStudioRequestInit({
           method: 'DELETE',
-          apiKey,
+          expectedVersion: record.version,
+          tenantId,
         }),
       );
       const body = await readResponseJsonSafe(response);
@@ -263,17 +276,14 @@ export function Batch13ProductionConsole() {
       <header className="flex flex-col gap-2 border-border border-b pb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="font-semibold text-muted-foreground text-xs uppercase tracking-wider">
-              Documenso Production Studio · Batch 13
-            </p>
-            <h1 className="font-semibold text-2xl text-foreground tracking-tight">
-              R33-F61 to R33-F65 Operations Console
-            </h1>
+            <p className="font-semibold text-muted-foreground text-xs uppercase tracking-wider">{activeFeature.id}</p>
+            <h2 className="font-semibold text-2xl text-foreground tracking-tight">{activeFeature.name}</h2>
           </div>
           <div className="flex items-center gap-2">
             <label className="flex items-center gap-2 text-muted-foreground text-xs">
               <input
                 type="checkbox"
+                disabled={mutationBusy}
                 checked={useAliasPath}
                 onChange={(event) => setUseAliasPath(event.target.checked)}
                 className="h-4 w-4 rounded border-border"
@@ -292,20 +302,7 @@ export function Batch13ProductionConsole() {
         </div>
 
         <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:items-end">
-          <div className="flex flex-1 flex-col gap-1">
-            <label htmlFor="batch13-api-key" className="font-medium text-muted-foreground text-xs">
-              Optional API Key (sent as <code>x-api-key</code> alongside session cookie credentials)
-            </label>
-            <input
-              id="batch13-api-key"
-              type="password"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              placeholder="Leave blank to authenticate with session cookies"
-              autoComplete="off"
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-foreground text-sm"
-            />
-          </div>
+          <p className="flex-1 text-muted-foreground text-sm">Using your organisation administrator session.</p>
           <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
             <div>
               Active endpoint: <code className="font-mono text-foreground">{activeEndpoint}</code>
@@ -316,29 +313,40 @@ export function Batch13ProductionConsole() {
           </div>
         </div>
       </header>
-
-      <nav aria-label="Batch 13 features" className="flex flex-wrap gap-2">
-        {BATCH_13_FEATURES.map((feature) => {
-          const isSelected = feature.id === activeFeature.id;
-          return (
+      {issued && (
+        <div className="flex flex-col gap-2 rounded-md border p-4">
+          <label htmlFor="issued-credential">
+            Save this credential now. It will disappear in one minute and cannot be retrieved again.
+          </label>
+          <input
+            id="issued-credential"
+            type="password"
+            readOnly
+            autoComplete="off"
+            value={issued}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <div className="flex gap-2">
             <button
-              key={feature.id}
               type="button"
-              role="tab"
-              aria-selected={isSelected}
-              onClick={() => handleSelectFeature(feature)}
-              className={`rounded-md border px-3 py-2 text-left text-sm transition-colors ${
-                isSelected
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border bg-background text-foreground hover:bg-muted'
-              }`}
+              className={SECONDARY_BUTTON_CLASS}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(issued);
+                  setIssued('');
+                } catch {
+                  setFeedback({ tone: 'error', message: 'Select the credential and copy it manually.' });
+                }
+              }}
             >
-              <span className="font-mono font-semibold text-xs">{feature.id}</span>
-              <span className="ml-2 font-medium">{feature.name}</span>
+              Copy and hide
             </button>
-          );
-        })}
-      </nav>
+            <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => setIssued('')}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="rounded-lg border border-border bg-card p-4">
         <div className="flex flex-col gap-1">
@@ -555,4 +563,4 @@ export function Batch13ProductionConsole() {
       </div>
     </section>
   );
-}
+};
