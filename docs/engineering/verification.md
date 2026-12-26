@@ -129,3 +129,21 @@ Run `npm ci` with lifecycle scripts enabled. The root postinstall must apply bot
 The application still uses Zod 3.25.76. The local patch rejects oversized bounded arrays before element validation, rejects oversized v3 sets, and checks the error count between batches of up to 64 elements in asynchronous array validation. Synchronous validation checks between elements. A single element can emit multiple issues. Keep request size limits in place. The regression tests exercise CommonJS and ESM, including the embedded v4 array parser. Installations with scripts disabled lack this protection.
 
 Run `npm audit --audit-level=high` and repeat with `--omit=dev`. The version scanner continues to flag Zod, Inngest and the Plain SDK for GHSA-mrhx-c7xc-m3w5. Track the migration of all consumers to a supported patched release. Remove the backport only after verifying both module formats and the service contracts. The CLI installer requires the updated tar extraction API in inngest-cli 1.58.1 or newer.
+
+## Integrating a Studio feature
+
+Work on the existing feature branch. Preserve both the feature commit and the reviewed foundation in its history. Keep the foundation branch available to older PRs. When a child is ready for the default branch, retarget it to main and rerun the full application, Docker, CodeQL and browser jobs.
+
+1. Register the live factory after the shared production middleware and before the v2 catch-all. During a merge keep every existing import and mount, sorted by feature number. Wrap the live authentication guard in `tenantFeatureGuard` so the canonical endpoint and alias enforce the same policy.
+2. Keep the global switch and the organisation list disabled by default. For example, in a disposable test deployment for F06, set `DOCUMENSO_PROD_FEATURES=R33-F06`, `DOCUMENSO_PROD_TENANTS_R33_F06=org_test` and an independent high-entropy `DOCUMENSO_PROD_SIGNING_SECRET`. Restart the server. Use an administrator session in the listed organisation. A team key cannot administer organisation-wide data. Never trust tenant or role claims supplied directly in a form.
+3. Exercise the shipped Studio template against the live factory. POST with an Idempotency-Key of at least eight characters, then GET through the alias. Include expectedVersion in PATCH and a quoted If-Match version in DELETE. After a conflict reload the record. Retry a transient failure with the original key. Never retry a changed payload with that key.
+4. Add a PostgreSQL contract file alongside the isolated tests. Call `verifyStudioFeature` with the live factory and a tenant-limited cleanup callback. Cover distinct domain risks separately. Check that a cross-tenant request cannot expose the resource, concurrent duplicate creates charge once, stale changes fail and deleted state is hidden.
+5. Run the native migrations twice, the production Vitest configuration, strict batch type checks, Biome and Remix type checking. Use the following browser check from the repository root with a disposable migrated database on loopback. Substitute the ID implemented on your branch. Pass `--chromium=/path/to/chromium` only when using a system browser.
+
+```sh
+CI=true node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-studio-browser.ts --disposable R33-F06
+```
+
+The browser check starts a temporary loopback server, mounts the selected Hono factories, bundles the real console, uses a short-lived signed administrator token and checks persisted create, reload, alias update, deletion and retained usage. It leaves test tombstones and ledger entries in the disposable database. It does not exercise the Remix session loader or an external provider. Validate the actual application and applicable integrations separately.
+
+To roll back, remove the organisation or feature from both configurations and restart the app. Keep the audit chain, usage and tombstones. No schema change or backfill is needed for this routing layer. Document additional secrets, data migrations, recovery steps, pending integration work and evidence on each PR. Keep #1, #2, #11 and #85 open.

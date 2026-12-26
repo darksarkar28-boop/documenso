@@ -20,7 +20,7 @@ export const BATCH_4_FEATURES: readonly Batch4FeatureMetadata[] = [
     defaultCreatePayload: {
       grantName: 'grant-name-01',
       sdkLanguage: 'typescript',
-      scopes: ['scopes-01'],
+      scopes: ['contract:read'],
       openApiSchemaSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     },
     defaultUpdatePatch: { status: 'ROTATING' },
