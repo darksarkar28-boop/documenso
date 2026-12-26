@@ -1,4 +1,7 @@
+import { validateSessionToken } from '@documenso/auth/server/lib/session/session';
+import { formatSecureCookieName } from '@documenso/lib/constants/auth';
 import { prisma } from '@documenso/prisma';
+import { parseSigned } from 'hono/utils/cookie';
 
 import {
   createProdAuthGuard,
@@ -19,13 +22,10 @@ const mapOrgRole = (role: string): ProdRole => {
 };
 
 export const resolveValidatedSigningSecret = (envSource: Record<string, string | undefined>): string => {
-  const secret =
-    envSource.DOCUMENSO_PROD_SIGNING_SECRET ?? envSource.NEXT_PRIVATE_ENCRYPTION_KEY ?? envSource.NEXTAUTH_SECRET ?? '';
+  const secret = envSource.DOCUMENSO_PROD_SIGNING_SECRET ?? '';
 
-  if (secret.trim().length < 16) {
-    throw new Error(
-      'Missing or weak DOCUMENSO_PROD_SIGNING_SECRET / NEXT_PRIVATE_ENCRYPTION_KEY (minimum 16 characters required)',
-    );
+  if (secret.trim().length < 32) {
+    throw new Error('Missing or weak DOCUMENSO_PROD_SIGNING_SECRET (minimum 32 characters required)');
   }
 
   return secret;
@@ -34,6 +34,21 @@ export const resolveValidatedSigningSecret = (envSource: Record<string, string |
 export const createLiveDocumensoAuthGuard = (
   envSource: Record<string, string | undefined> = process.env,
 ): ProdAuthGuard => {
+  const findMembership = async (userId: number, tenantId?: string) => {
+    const memberships = await prisma.organisationMember.findMany({
+      where: { userId, organisationId: tenantId },
+      take: 2,
+      include: { organisationGroupMembers: { include: { group: true } } },
+    });
+    if (memberships.length !== 1) {
+      return null;
+    }
+    const member = memberships[0];
+    const roles = member.organisationGroupMembers
+      .filter(({ group }) => group.organisationId === member.organisationId)
+      .map(({ group }) => mapOrgRole(group.organisationRole));
+    return { tenantId: member.organisationId, roles };
+  };
   return createProdAuthGuard({
     findApiTokenByHash: async (hashedToken): Promise<ProdApiTokenLookupRecord | null> => {
       const tokenRecord = await prisma.apiToken.findFirst({
@@ -70,7 +85,13 @@ export const createLiveDocumensoAuthGuard = (
         return null;
       }
 
+      const user = tokenRecord.user ?? tokenRecord.team.organisation.owner;
+      const membership = await findMembership(user.id, tokenRecord.team.organisationId);
+      if (!membership) {
+        return null;
+      }
       return {
+        roles: membership.roles,
         id: tokenRecord.id,
         token: tokenRecord.token,
         expires: tokenRecord.expires,
@@ -97,48 +118,25 @@ export const createLiveDocumensoAuthGuard = (
           : null,
       };
     },
-    findSessionMembership: async (sessionToken): Promise<ProdMembershipRecord | null> => {
-      const session = await prisma.session.findFirst({
-        where: {
-          sessionToken,
-        },
-        include: {
-          user: {
-            include: {
-              organisationMembers: {
-                take: 1,
-                include: {
-                  organisationGroupMembers: {
-                    include: {
-                      group: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      });
-
-      if (!session || session.expires.getTime() <= Date.now()) {
+    resolveSessionCookie: async (cookie) => {
+      const name = formatSecureCookieName('sessionId');
+      if (!envSource.NEXTAUTH_SECRET) {
         return null;
       }
-
-      const primaryOrg = session.user.organisationMembers[0];
-      if (!primaryOrg) {
-        return null;
-      }
-
-      const roles: ProdRole[] = primaryOrg.organisationGroupMembers.map((gm) => mapOrgRole(gm.group.organisationRole));
-
-      return {
-        userId: session.user.id,
-        email: session.user.email,
-        disabled: session.user.disabled,
-        tenantId: primaryOrg.organisationId,
-        roles: roles.length > 0 ? roles : ['member'],
-      };
+      const signed = await parseSigned(cookie, envSource.NEXTAUTH_SECRET, name);
+      return signed[name] || null;
     },
-    getSigningSecret: () => resolveValidatedSigningSecret(envSource),
+    findSessionMembership: async (token, tenantId): Promise<ProdMembershipRecord | null> => {
+      const { user, session } = await validateSessionToken(token);
+      if (!session || session.isEmbed || !user || user.disabled) {
+        return null;
+      }
+      const membership = await findMembership(user.id, tenantId);
+      return membership ? { ...membership, userId: user.id, email: user.email, disabled: user.disabled } : null;
+    },
+    getSigningSecret: () => {
+      const secret = envSource.DOCUMENSO_PROD_SIGNING_SECRET;
+      return secret && secret.trim().length >= 32 ? secret : '';
+    },
   });
 };

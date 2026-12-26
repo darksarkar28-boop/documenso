@@ -63,9 +63,12 @@ export const insertPageOverlays = async ({ pdfDoc, fields, contents = [], images
         break;
     }
 
+    // The browser positions fields relative to the visible box. PDF drawing
+    // coordinates use the unrotated page origin, even on a rotated page.
+    const cropBox = page.getCropBox();
     page.drawPage(embeddedPage, {
-      x: translateX,
-      y: translateY,
+      x: cropBox.x + translateX,
+      y: cropBox.y + translateY,
       rotate: {
         angle: page.rotation,
       },

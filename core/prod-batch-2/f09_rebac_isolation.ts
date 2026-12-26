@@ -1,3 +1,4 @@
+import { BlockList, isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 
@@ -31,8 +32,42 @@ const KNOWN_ENTITY_PREFIXES = new Set<string>([
   'team_member',
 ]);
 
+const addNetwork = (list: BlockList, entry: string) => {
+  const [ip, bits, ...extra] = entry.split('/');
+  const version = isIP(ip);
+  const maximum = version === 4 ? 32 : 128;
+  if (
+    !version ||
+    ip.includes('%') ||
+    extra.length ||
+    (bits !== undefined && (!/^(0|[1-9]\d{0,2})$/.test(bits) || Number(bits) > maximum))
+  ) {
+    return false;
+  }
+  list.addSubnet(ip, bits === undefined ? maximum : Number(bits), version === 4 ? 'ipv4' : 'ipv6');
+  return true;
+};
+
+const matchesNetwork = (entries: string[], ip?: string) => {
+  if (!ip || !isIP(ip) || ip.includes('%')) {
+    return false;
+  }
+  const list = new BlockList();
+  return entries.every((item) => addNetwork(list, item)) && list.check(ip, isIP(ip) === 4 ? 'ipv4' : 'ipv6');
+};
+
 export const f09ConditionsSchema = z.object({
-  ipAllowlist: z.array(z.string().min(1).max(64)).max(32).optional(),
+  ipAllowlist: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .max(64)
+        .refine((item) => addNetwork(new BlockList(), item)),
+    )
+    .min(1)
+    .max(32)
+    .optional(),
   requireMfa: z.boolean().optional(),
 });
 
@@ -78,12 +113,19 @@ export type F09RebacDecisionInput = {
   conditions?: F09ConditionsInput;
   tuples?: readonly F09TupleInput[];
   mfaVerified?: boolean;
+  trustedClientIp?: string;
 };
 
 export type F09RebacDecisionResult = {
   allowed: boolean;
   effect: 'ALLOW' | 'DENY';
-  reasonCode: 'ALLOWED' | 'EXPLICIT_DENY' | 'CROSS_TENANT_DENIED' | 'MFA_REQUIRED' | 'FAIL_CLOSED_DEFAULT_DENY';
+  reasonCode:
+    | 'ALLOWED'
+    | 'EXPLICIT_DENY'
+    | 'CROSS_TENANT_DENIED'
+    | 'MFA_REQUIRED'
+    | 'IP_DENIED'
+    | 'FAIL_CLOSED_DEFAULT_DENY';
   tenantPrefix: string;
   evaluatedTupleCount: number;
   mfaRequired: boolean;
@@ -124,7 +166,11 @@ export type F09ServiceResult<TData> =
 
 const isCrossTenantIdentifier = (identifier: string, tenantId: string): boolean => {
   const trimmed = identifier.trim();
-  if (trimmed.length === 0) {
+  if (
+    trimmed !== identifier ||
+    /[\\%\p{Cc}\p{Cf}]/u.test(identifier) ||
+    trimmed.split(/[:/]/).some((segment) => !segment || segment === '.' || segment === '..')
+  ) {
     return true;
   }
 
@@ -219,6 +265,18 @@ export const evaluateRebacTupleDecision = (input: F09RebacDecisionInput): F09Reb
     };
   }
 
+  if (input.conditions?.ipAllowlist && !matchesNetwork(input.conditions.ipAllowlist, input.trustedClientIp)) {
+    return {
+      allowed: false,
+      effect: 'DENY',
+      reasonCode: 'IP_DENIED',
+      tenantPrefix,
+      evaluatedTupleCount,
+      mfaRequired,
+      isolated: true,
+    };
+  }
+
   if (mfaRequired && input.mfaVerified !== true) {
     return {
       allowed: false,
@@ -263,6 +321,7 @@ const computeTupleProofDigest = (
     subjectType: string;
     subjectId: string;
     effect: string;
+    conditions?: F09ConditionsInput;
     tuples: readonly F09TupleInput[];
   },
   signingSecret: string,
@@ -346,6 +405,7 @@ export const createF09RebacIsolationService = (deps: {
         subjectType: rawInput.subjectType,
         subjectId: rawInput.subjectId,
         effect: rawInput.effect,
+        conditions: rawInput.conditions,
         tuples,
       },
       signingSecret,
@@ -534,6 +594,7 @@ export const createF09RebacIsolationService = (deps: {
         subjectType: prevPayload.subjectType,
         subjectId: prevPayload.subjectId,
         effect: nextEffect,
+        conditions: prevPayload.conditions,
         tuples,
       },
       deps.getSigningSecret(),
