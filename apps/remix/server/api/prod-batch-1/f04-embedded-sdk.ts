@@ -9,6 +9,7 @@ import {
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import { sha256Hex } from '../../../../../core/prod-batch-1/shared_primitives';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 const DEDICATED_PATH = '/documenso/embedded-sdk';
 const ROADMAP_SLUG_PATH = '/documenso/embedded-white-label-signing-sdk';
@@ -219,7 +220,7 @@ export const createF04EmbeddedSdkRoute = (deps: {
     return c.json(result, result.status as ContentfulStatusCode);
   });
 
-  featureRouter.get('/:id/events', async (c) => {
+  featureRouter.get('/:id/events', progressStream(deps, 'R33-F04'), async (c) => {
     const auth = await authenticateRequest(c, deps.authGuard, 'viewer');
     if (!auth.ok) {
       applyNoStoreHeaders(c);
