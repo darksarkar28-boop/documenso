@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   createF13CloudEventsBridgeService,
@@ -8,6 +7,7 @@ import {
   f13UpdateSchema,
 } from '../../../../../core/prod-batch-3/f13_cloudevents_bridge';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 export const F13_DEDICATED_BASE_PATH = '/documenso/cloudevents-bridge';
 export const F13_ROADMAP_ALIAS_PATH = '/documenso/r03-cloudevents-durable-workflow-bridge';
@@ -157,7 +157,7 @@ export const createF13CloudEventsBridgeRoute = (deps: {
       );
     });
 
-    sub.get('/:id/events', async (c) => {
+    sub.get('/:id/events', progressStream(deps, 'R33-F13'), async (c) => {
       const auth = await authenticateRequest(c, 'viewer');
       if (!auth.ok) {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
