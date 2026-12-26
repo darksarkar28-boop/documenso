@@ -30,6 +30,7 @@ import { aiRoute } from './api/ai/route';
 import { downloadRoute } from './api/download/download';
 import { filesRoute } from './api/files/files';
 import { createLiveDocumensoAuthGuard } from './api/prod-auth-guard';
+import { createLiveF21Route } from './api/prod-batch-5/f21-mount';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
 import { appMiddleware } from './middleware';
@@ -126,6 +127,8 @@ app.use(
   '/api/v2/documenso/*',
   protectProductionMutations(createLiveDocumensoAuthGuard(), postgresTenantPolicy(prisma)),
 );
+
+app.route('/api/v2', createLiveF21Route());
 
 // Auth server.
 app.route('/api/auth', auth);
