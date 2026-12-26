@@ -1,6 +1,7 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StudioFeature } from './features';
+import { StudioProgress } from './studio-progress';
 import {
   buildStudioRequestInit,
   DEGRADED_BANNER_CLASS,
@@ -23,6 +24,7 @@ import {
 } from './studio-state';
 
 export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: StudioFeature; tenantId: string }) => {
+  const [watching, setWatching] = useState<string | null>(null);
   const [issued, setIssued] = useState('');
   useEffect(() => {
     if (!issued) {
@@ -259,6 +261,9 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         tone: 'success',
         message: `Soft-deleted record ${record.id}.`,
       });
+      if (watching === record.id) {
+        setWatching(null);
+      }
       if (editingTarget !== null && editingTarget.id === record.id) {
         setEditingTarget(null);
       }
@@ -313,6 +318,15 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           </div>
         </div>
       </header>
+      {watching && (
+        <StudioProgress
+          id={watching}
+          endpoint={activeEndpoint}
+          tenantId={tenantId}
+          feature={activeFeature.id}
+          onClose={() => setWatching(null)}
+        />
+      )}
       {issued && (
         <div className="flex flex-col gap-2 rounded-md border p-4">
           <label htmlFor="issued-credential">
@@ -536,6 +550,14 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
                     </td>
                     <td className="px-3 py-2 text-right">
                       <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          className={ROW_UPDATE_BUTTON_CLASS}
+                          onClick={() => setWatching(record.id)}
+                          disabled={watching === record.id}
+                        >
+                          Watch progress
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleStartEdit(record)}

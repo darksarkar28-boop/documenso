@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   createF17StoragePartitionsService,
@@ -9,6 +8,7 @@ import {
   f17UpdateSchema,
 } from '../../../../../core/prod-batch-4/f17_storage_partitions';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 export const F17_DEDICATED_BASE_PATH = '/documenso/storage-partitions';
 export const F17_ROADMAP_ALIAS_PATH = '/documenso/postgres-object-store-partitioning-backup';
@@ -156,7 +156,7 @@ export const createF17StoragePartitionsRoute = (deps: {
       );
     });
 
-    sub.get('/:id/events', async (c) => {
+    sub.get('/:id/events', progressStream(deps, 'R33-F17'), async (c) => {
       const auth = await authenticateRequest(c, 'viewer');
       if (!auth.ok) {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
