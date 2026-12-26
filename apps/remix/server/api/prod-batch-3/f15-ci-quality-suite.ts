@@ -15,10 +15,12 @@ export const F15_ROADMAP_ALIAS_PATH = '/documenso/automated-contract-load-regres
 export const createF15CiQualitySuiteRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
+  verificationKey?: string;
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF15CiQualitySuiteService({
     repository: deps.repository,
+    verificationKey: deps.verificationKey,
     getSigningSecret: deps.getSigningSecret,
   });
 

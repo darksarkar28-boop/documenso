@@ -85,6 +85,8 @@ RUN npm ci
 
 # Then copy all the source code (as it changes more often)
 COPY --from=builder /app/out/full/ .
+# The Remix server imports shared Foundation modules outside npm workspaces.
+COPY --from=builder /app/core ./core
 # Finally copy the turbo.json file so that we can run turbo commands
 COPY turbo.json turbo.json
 

@@ -1,3 +1,4 @@
+import { createPublicKey, verify } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 
@@ -6,6 +7,7 @@ import {
   type AuditTransition,
   appendAuditTransition,
   type CloudEventEnvelope,
+  canonicalJson,
   computePayloadHash,
   createCloudEvent,
   createTenantResilienceController,
@@ -33,6 +35,10 @@ export const f15IdorProbeSchema = z.object({
 });
 
 export const f15CreateSchema = z.object({
+  evidenceSignature: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{86}$/)
+    .optional(),
   suiteName: z.string().min(1).max(128),
   commitSha: z.string().regex(/^[0-9a-f]{7,40}$/),
   baselineContracts: z.array(f15SchemaFieldSchema).min(1).max(64),
@@ -44,7 +50,7 @@ export const f15CreateSchema = z.object({
 
 export const f15UpdateSchema = z.object({
   expectedVersion: z.number().int().positive(),
-  status: z.enum(['PASSED', 'DRIFT_DETECTED', 'IDOR_VIOLATION', 'SLA_BREACH', 'WAIVED']),
+  status: z.enum(['DRIFT_DETECTED', 'IDOR_VIOLATION', 'SLA_BREACH', 'WAIVED']),
   note: z.string().max(512).optional(),
 });
 
@@ -66,6 +72,7 @@ export type F15PayloadState = {
   slaBreached: boolean;
   p95LatencyMs: number;
   slaCeilingMs: number;
+  provenanceVerified: boolean;
   snapshotAttestationHex: string;
   note?: string;
   auditChain: AuditTransition[];
@@ -132,8 +139,32 @@ export const evaluateIdorProbes = (probes: readonly z.infer<typeof f15IdorProbeS
   return failures;
 };
 
+export const verifiedEvidence = (tenantId: string, report: F15CreateInput, publicKey?: string) => {
+  const { evidenceSignature, ...data } = report;
+  if (
+    !publicKey ||
+    !evidenceSignature ||
+    data.commitSha.length !== 40 ||
+    !data.idorProbes.some((probe) => probe.actorTenantId !== probe.targetTenantId)
+  ) {
+    return false;
+  }
+  try {
+    const key = createPublicKey(publicKey);
+    const signature = Buffer.from(evidenceSignature, 'base64url');
+    return (
+      key.asymmetricKeyType === 'ed25519' &&
+      signature.toString('base64url') === evidenceSignature &&
+      verify(null, Buffer.from(canonicalJson({ tenantId, report: data })), key, signature)
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const createF15CiQualitySuiteService = (deps: {
   repository: FeatureStateRepository;
+  verificationKey?: string;
   getSigningSecret: () => string;
   resilience?: ReturnType<typeof createTenantResilienceController>;
 }) => {
@@ -177,6 +208,7 @@ export const createF15CiQualitySuiteService = (deps: {
     const idorFailures = evaluateIdorProbes(rawInput.idorProbes);
     const slaBreached = rawInput.p95LatencyMs > rawInput.slaCeilingMs;
 
+    const provenanceVerified = verifiedEvidence(principal.tenantId, rawInput, deps.verificationKey);
     const status =
       idorFailures.length > 0
         ? 'IDOR_VIOLATION'
@@ -184,7 +216,9 @@ export const createF15CiQualitySuiteService = (deps: {
           ? 'DRIFT_DETECTED'
           : slaBreached
             ? 'SLA_BREACH'
-            : 'PASSED';
+            : provenanceVerified
+              ? 'PASSED'
+              : 'UNVERIFIED';
 
     const requestHash = computePayloadHash(rawInput);
     const snapshotAttestationHex = hmacSha256Hex(
@@ -218,6 +252,7 @@ export const createF15CiQualitySuiteService = (deps: {
     });
 
     const payloadState: F15PayloadState = {
+      provenanceVerified,
       suiteName: rawInput.suiteName,
       commitSha: rawInput.commitSha,
       driftReport,
@@ -343,6 +378,15 @@ export const createF15CiQualitySuiteService = (deps: {
       };
     }
 
+    if (input.status === 'WAIVED' && !input.note?.trim()) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'WAIVER_REASON_REQUIRED',
+        message: 'Record a reason for this waiver.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
     const prevPayload = existing.payload_json as F15PayloadState;
     const prevChain = Array.isArray(prevPayload.auditChain) ? prevPayload.auditChain : [];
     const nextChain = appendAuditTransition(prevChain, {
