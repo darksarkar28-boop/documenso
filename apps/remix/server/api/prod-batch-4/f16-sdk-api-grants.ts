@@ -3,7 +3,9 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
+  checkSdkCredential,
   createF16SdkApiGrantsService,
+  type F16PayloadState,
   f16CreateSchema,
   f16UpdateSchema,
 } from '../../../../../core/prod-batch-4/f16_sdk_api_grants';
@@ -15,6 +17,7 @@ export const F16_ROADMAP_ALIAS_PATH = '/documenso/frozen-v1-0-openapi-grpc-typed
 export const createF16SdkApiGrantsRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
+  isEnabled?: (tenant: string) => boolean;
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF16SdkApiGrantsService({
@@ -91,6 +94,7 @@ export const createF16SdkApiGrantsRoute = (deps: {
           feature: 'R33-F16',
           replayed: result.data.replayed,
           record: result.data.record,
+          issuedKey: result.data.issuedKey,
           event: result.data.event,
           latencyMs: result.latencyMs,
         },
@@ -126,6 +130,21 @@ export const createF16SdkApiGrantsRoute = (deps: {
         200 as ContentfulStatusCode,
         auth.headers,
       );
+    });
+
+    sub.get('/:id/contract', async (c) => {
+      c.header('Cache-Control', 'no-store');
+      const tenant = c.req.header('x-tenant-id');
+      const key = c.req.header('authorization')?.match(/^Bearer (sdk_[a-zA-Z0-9_-]{43})$/)?.[1];
+      if (!tenant || !key || !deps.isEnabled?.(tenant)) {
+        return c.json({ error: 'INVALID_GRANT' }, 401);
+      }
+      const record = await deps.repository.findByIdForTenant(tenant, c.req.param('id'));
+      if (!record || !checkSdkCredential(record, key, 'contract:read')) {
+        return c.json({ error: 'INVALID_GRANT' }, 401);
+      }
+      const { apiVersion, contractFingerprint, openApiSchemaSha256 } = record.payload_json as F16PayloadState;
+      return c.json({ apiVersion, contractFingerprint, openApiSchemaSha256 });
     });
 
     sub.get('/:id', async (c) => {
@@ -215,6 +234,7 @@ export const createF16SdkApiGrantsRoute = (deps: {
         {
           feature: 'R33-F16',
           record: result.data.record,
+          issuedKey: result.data.issuedKey,
           event: result.data.event,
           latencyMs: result.latencyMs,
         },

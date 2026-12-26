@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 
@@ -42,6 +43,7 @@ export type F16CreateInput = z.infer<typeof f16CreateSchema>;
 export type F16UpdateInput = z.infer<typeof f16UpdateSchema>;
 
 export type F16PayloadState = {
+  keyDigest?: string;
   grantName: string;
   sdkLanguage: F16CreateInput['sdkLanguage'];
   apiVersion: string;
@@ -88,6 +90,27 @@ export const computeFrozenContractFingerprint = (
   );
 };
 
+export const issueSdkCredential = () => {
+  const value = `sdk_${randomBytes(32).toString('base64url')}`;
+  return { value, digest: sha256Hex(value) };
+};
+
+export const checkSdkCredential = (record: FeatureStateRow, key: string, scope: string, now = Date.now()) => {
+  const state = record.payload_json as F16PayloadState;
+  if (
+    !/^sdk_[a-zA-Z0-9_-]{43}$/.test(key) ||
+    !state.keyDigest ||
+    !/^[a-f0-9]{64}$/.test(state.keyDigest) ||
+    record.deleted_at ||
+    record.status !== 'ACTIVE' ||
+    !(Date.parse(state.expiresAt) > now) ||
+    !state.scopes.includes(scope)
+  ) {
+    return false;
+  }
+  return timingSafeEqual(Buffer.from(sha256Hex(key), 'hex'), Buffer.from(state.keyDigest, 'hex'));
+};
+
 export const createF16SdkApiGrantsService = (deps: {
   repository: FeatureStateRepository;
   getSigningSecret: () => string;
@@ -101,6 +124,7 @@ export const createF16SdkApiGrantsService = (deps: {
     idempotencyKey: string,
   ): Promise<
     F16ServiceResult<{
+      issuedKey?: string;
       record: FeatureStateRow;
       replayed: boolean;
       event: CloudEventEnvelope<Record<string, unknown>>;
@@ -130,6 +154,7 @@ export const createF16SdkApiGrantsService = (deps: {
     }
 
     const initialStatus = 'ACTIVE';
+    const credential = issueSdkCredential();
     const sortedUniqueScopes = [...new Set(rawInput.scopes)].sort();
     const contractFingerprint = computeFrozenContractFingerprint(
       rawInput.apiVersion,
@@ -172,6 +197,7 @@ export const createF16SdkApiGrantsService = (deps: {
     });
 
     const payloadState: F16PayloadState = {
+      keyDigest: credential.digest,
       grantName: rawInput.grantName,
       sdkLanguage: rawInput.sdkLanguage,
       apiVersion: rawInput.apiVersion,
@@ -216,6 +242,7 @@ export const createF16SdkApiGrantsService = (deps: {
         ok: true,
         status: persisted.outcome === 'CREATED' ? 201 : 200,
         data: {
+          ...(persisted.outcome === 'CREATED' ? { issuedKey: credential.value } : {}),
           record: persisted.record,
           replayed: persisted.outcome === 'REPLAYED',
           event: persistedPayload.latestEvent ?? event,
@@ -282,6 +309,7 @@ export const createF16SdkApiGrantsService = (deps: {
     input: F16UpdateInput,
   ): Promise<
     F16ServiceResult<{
+      issuedKey?: string;
       record: FeatureStateRow;
       event: CloudEventEnvelope<Record<string, unknown>>;
     }>
@@ -339,8 +367,10 @@ export const createF16SdkApiGrantsService = (deps: {
       },
     });
 
+    const rotated = input.status === 'ROTATING' ? issueSdkCredential() : undefined;
     const nextPayload: F16PayloadState = {
       ...prevPayload,
+      keyDigest: input.status === 'REVOKED' ? undefined : (rotated?.digest ?? prevPayload.keyDigest),
       scopes: nextScopes,
       contractFingerprint: nextFingerprint,
       grantSignatureHex: nextSignatureHex,
@@ -375,6 +405,7 @@ export const createF16SdkApiGrantsService = (deps: {
       ok: true,
       status: 200,
       data: {
+        issuedKey: rotated?.value,
         record: updated.record,
         event,
       },
