@@ -1,10 +1,10 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
-
 import {
   type Batch4PrismaClientLike,
   createBatch4PrismaRepositories,
 } from '../../../../../core/prod-batch-4/prisma_repositories';
+import { tenantFeatureGuard } from '../../../../../core/prod-foundation/feature-access';
 import type { ProdAuthGuard } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { createLiveDocumensoAuthGuard, resolveValidatedSigningSecret } from '../prod-auth-guard';
 import { createF17StoragePartitionsRoute } from './f17-storage-partitions';
@@ -30,7 +30,7 @@ export const createIsolatedF17App = (deps: {
 };
 
 export const createLiveF17Route = (envSource: Record<string, string | undefined> = process.env): Hono => {
-  const authGuard = createLiveDocumensoAuthGuard(envSource);
+  const authGuard = tenantFeatureGuard(createLiveDocumensoAuthGuard(envSource), 'R33-F17', envSource);
   const prismaClient = prisma as unknown as Batch4PrismaClientLike;
 
   return createIsolatedF17App({

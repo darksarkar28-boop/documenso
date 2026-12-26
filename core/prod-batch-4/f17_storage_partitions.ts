@@ -21,10 +21,10 @@ export const F17_FEATURE_CODE = 'R33-F17';
 export const F17_EVENT_TYPE = 'com.signet.r33.postgres_object_store_partitioning_backup.v1';
 
 export const f17CreateSchema = z.object({
-  tableName: z.string().min(1).max(64),
+  tableName: z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/),
   shardCount: z.number().int().min(2).max(256).default(16),
   timeBucketIsoMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-  objectStoreBucket: z.string().min(1).max(128),
+  objectStoreBucket: z.string().regex(/^(?![0-9.]+$)(?!.*\.\.)[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
   backupRetentionDays: z.number().int().min(7).max(3650).default(365),
   estimatedRows: z.number().int().min(0).default(0),
   rpoMinutes: z.number().int().min(1).max(1440).default(15),
@@ -87,6 +87,15 @@ export const computeTenantShardPartition = (
   shardCount: number,
   timeBucketIsoMonth: string,
 ): F17PartitionPlacement => {
+  if (
+    !/^[a-zA-Z0-9_-]{1,128}$/.test(tenantId) ||
+    !Number.isInteger(shardCount) ||
+    shardCount < 2 ||
+    shardCount > 256 ||
+    !/^\d{4}-(0[1-9]|1[0-2])$/.test(timeBucketIsoMonth)
+  ) {
+    throw new RangeError('Invalid partition coordinates');
+  }
   const digestHex = createHash('sha256').update(`${tenantId}:${timeBucketIsoMonth}`).digest('hex');
   const hashInt = Number.parseInt(digestHex.slice(0, 8), 16);
   const shardIndex = hashInt % shardCount;
@@ -309,6 +318,15 @@ export const createF17StoragePartitionsService = (deps: {
     }
 
     const prevPayload = existing.payload_json as F17PayloadState;
+    if (input.status === 'ARCHIVED' && !(input.backupChecksumHex ?? prevPayload.backupChecksumHex)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'MISSING_BACKUP_CHECKSUM',
+        message: 'A backup checksum is required before archiving.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
     const prevChain = Array.isArray(prevPayload.auditChain) ? prevPayload.auditChain : [];
     const nextChain = appendAuditTransition(prevChain, {
       fromStatus: existing.status,

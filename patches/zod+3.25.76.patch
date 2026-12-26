@@ -1,0 +1,228 @@
+diff --git a/node_modules/zod/v3/types.js b/node_modules/zod/v3/types.js
+--- a/node_modules/zod/v3/types.js
++++ b/node_modules/zod/v3/types.js
+@@ -1769,6 +1769,7 @@
+                     exact: true,
+                     message: def.exactLength.message,
+                 });
++                if (tooBig) return INVALID;
+                 status.dirty();
+             }
+         }
+@@ -1795,19 +1796,29 @@
+                     exact: false,
+                     message: def.maxLength.message,
+                 });
+-                status.dirty();
+-            }
+-        }
++                return INVALID;
++            }
++        }
++        // Bound pending async work and stop collecting invalid elements after a batch.
++        const result = [];
++        const length = ctx.data.length;
+         if (ctx.common.async) {
+-            return Promise.all([...ctx.data].map((item, i) => {
+-                return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+-            })).then((result) => {
++            return (async () => {
++                for (let i = 0; i < length; i += 64) {
++                    const batch = [];
++                    for (let j = i; j < Math.min(i + 64, length); j++) {
++                        batch.push(def.type._parseAsync(new ParseInputLazyPath(ctx, ctx.data[j], ctx.path, j)));
++                    }
++                    result.push(...await Promise.all(batch));
++                    if (ctx.common.issues.length >= 64) return INVALID;
++                }
+                 return ParseStatus.mergeArray(status, result);
+-            });
+-        }
+-        const result = [...ctx.data].map((item, i) => {
+-            return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+-        });
++            })();
++        }
++        for (let i = 0; i < length; i++) {
++            result.push(def.type._parseSync(new ParseInputLazyPath(ctx, ctx.data[i], ctx.path, i)));
++            if (ctx.common.issues.length >= 64) return INVALID;
++        }
+         return ParseStatus.mergeArray(status, result);
+     }
+     get element() {
+@@ -2814,7 +2825,7 @@
+                     exact: false,
+                     message: def.maxSize.message,
+                 });
+-                status.dirty();
++                return INVALID;
+             }
+         }
+         const valueType = this._def.valueType;
+diff --git a/node_modules/zod/v4/core/schemas.js b/node_modules/zod/v4/core/schemas.js
+--- a/node_modules/zod/v4/core/schemas.js
++++ b/node_modules/zod/v4/core/schemas.js
+@@ -632,25 +632,30 @@
+             });
+             return payload;
+         }
+-        payload.value = Array(input.length);
+-        const proms = [];
+-        for (let i = 0; i < input.length; i++) {
+-            const item = input[i];
+-            const result = def.element._zod.run({
+-                value: item,
+-                issues: [],
+-            }, ctx);
+-            if (result instanceof Promise) {
+-                proms.push(result.then((result) => handleArrayResult(result, payload, i)));
+-            }
+-            else {
+-                handleArrayResult(result, payload, i);
+-            }
+-        }
+-        if (proms.length) {
+-            return Promise.all(proms).then(() => payload);
+-        }
+-        return payload; //handleArrayResultsAsync(parseResults, final);
++        const maximum = inst._zod.bag.maximum;
++        if (maximum !== undefined && input.length > maximum) {
++            // Keep the original value so the registered length check reports its own message.
++            return payload;
++        }
++        payload.value = [];
++        const length = input.length;
++        function parseBatch(start) {
++            const pending = [];
++            for (let i = start; i < length; i++) {
++                const result = def.element._zod.run({ value: input[i], issues: [] }, ctx);
++                if (result instanceof Promise) {
++                    pending.push(result.then((item) => handleArrayResult(item, payload, i)));
++                } else {
++                    handleArrayResult(result, payload, i);
++                }
++                if (pending.length >= 64 || payload.issues.length >= 64) {
++                    if (!pending.length) return payload;
++                    return Promise.all(pending).then(() => payload.issues.length >= 64 ? payload : parseBatch(i + 1));
++                }
++            }
++            return pending.length ? Promise.all(pending).then(() => payload) : payload;
++        }
++        return parseBatch(0);
+     };
+ });
+ function handleObjectResult(result, final, key) {
+diff --git a/node_modules/zod/v3/types.cjs b/node_modules/zod/v3/types.cjs
+--- a/node_modules/zod/v3/types.cjs
++++ b/node_modules/zod/v3/types.cjs
+@@ -1790,6 +1790,7 @@
+                     exact: true,
+                     message: def.exactLength.message,
+                 });
++                if (tooBig) return parseUtil_js_1.INVALID;
+                 status.dirty();
+             }
+         }
+@@ -1816,19 +1817,29 @@
+                     exact: false,
+                     message: def.maxLength.message,
+                 });
+-                status.dirty();
+-            }
+-        }
++                return parseUtil_js_1.INVALID;
++            }
++        }
++        // Bound pending async work and stop collecting invalid elements after a batch.
++        const result = [];
++        const length = ctx.data.length;
+         if (ctx.common.async) {
+-            return Promise.all([...ctx.data].map((item, i) => {
+-                return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+-            })).then((result) => {
++            return (async () => {
++                for (let i = 0; i < length; i += 64) {
++                    const batch = [];
++                    for (let j = i; j < Math.min(i + 64, length); j++) {
++                        batch.push(def.type._parseAsync(new ParseInputLazyPath(ctx, ctx.data[j], ctx.path, j)));
++                    }
++                    result.push(...await Promise.all(batch));
++                    if (ctx.common.issues.length >= 64) return parseUtil_js_1.INVALID;
++                }
+                 return parseUtil_js_1.ParseStatus.mergeArray(status, result);
+-            });
+-        }
+-        const result = [...ctx.data].map((item, i) => {
+-            return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+-        });
++            })();
++        }
++        for (let i = 0; i < length; i++) {
++            result.push(def.type._parseSync(new ParseInputLazyPath(ctx, ctx.data[i], ctx.path, i)));
++            if (ctx.common.issues.length >= 64) return parseUtil_js_1.INVALID;
++        }
+         return parseUtil_js_1.ParseStatus.mergeArray(status, result);
+     }
+     get element() {
+@@ -2843,7 +2854,7 @@
+                     exact: false,
+                     message: def.maxSize.message,
+                 });
+-                status.dirty();
++                return parseUtil_js_1.INVALID;
+             }
+         }
+         const valueType = this._def.valueType;
+diff --git a/node_modules/zod/v4/core/schemas.cjs b/node_modules/zod/v4/core/schemas.cjs
+--- a/node_modules/zod/v4/core/schemas.cjs
++++ b/node_modules/zod/v4/core/schemas.cjs
+@@ -663,25 +663,30 @@
+             });
+             return payload;
+         }
+-        payload.value = Array(input.length);
+-        const proms = [];
+-        for (let i = 0; i < input.length; i++) {
+-            const item = input[i];
+-            const result = def.element._zod.run({
+-                value: item,
+-                issues: [],
+-            }, ctx);
+-            if (result instanceof Promise) {
+-                proms.push(result.then((result) => handleArrayResult(result, payload, i)));
+-            }
+-            else {
+-                handleArrayResult(result, payload, i);
+-            }
+-        }
+-        if (proms.length) {
+-            return Promise.all(proms).then(() => payload);
+-        }
+-        return payload; //handleArrayResultsAsync(parseResults, final);
++        const maximum = inst._zod.bag.maximum;
++        if (maximum !== undefined && input.length > maximum) {
++            // Keep the original value so the registered length check reports its own message.
++            return payload;
++        }
++        payload.value = [];
++        const length = input.length;
++        function parseBatch(start) {
++            const pending = [];
++            for (let i = start; i < length; i++) {
++                const result = def.element._zod.run({ value: input[i], issues: [] }, ctx);
++                if (result instanceof Promise) {
++                    pending.push(result.then((item) => handleArrayResult(item, payload, i)));
++                } else {
++                    handleArrayResult(result, payload, i);
++                }
++                if (pending.length >= 64 || payload.issues.length >= 64) {
++                    if (!pending.length) return payload;
++                    return Promise.all(pending).then(() => payload.issues.length >= 64 ? payload : parseBatch(i + 1));
++                }
++            }
++            return pending.length ? Promise.all(pending).then(() => payload) : payload;
++        }
++        return parseBatch(0);
+     };
+ });
+ function handleObjectResult(result, final, key) {
