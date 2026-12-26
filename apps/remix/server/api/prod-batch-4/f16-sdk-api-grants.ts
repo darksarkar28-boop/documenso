@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   checkSdkCredential,
@@ -10,6 +9,7 @@ import {
   f16UpdateSchema,
 } from '../../../../../core/prod-batch-4/f16_sdk_api_grants';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 export const F16_DEDICATED_BASE_PATH = '/documenso/sdk-api-grants';
 export const F16_ROADMAP_ALIAS_PATH = '/documenso/frozen-v1-0-openapi-grpc-typed-client-sdks';
@@ -174,7 +174,7 @@ export const createF16SdkApiGrantsRoute = (deps: {
       );
     });
 
-    sub.get('/:id/events', async (c) => {
+    sub.get('/:id/events', progressStream(deps, 'R33-F16'), async (c) => {
       const auth = await authenticateRequest(c, 'viewer');
       if (!auth.ok) {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);

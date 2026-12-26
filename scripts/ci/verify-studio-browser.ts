@@ -1,22 +1,36 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createSession, generateSessionToken } from '@documenso/auth/server/lib/session/session';
+import { formatSecureCookieName } from '@documenso/lib/constants/auth';
+import { DEFAULT_DOCUMENT_EMAIL_SETTINGS } from '@documenso/lib/types/document-email';
+import { logger } from '@documenso/lib/utils/logger';
 import { prisma } from '@documenso/prisma';
 import { serve } from '@hono/node-server';
 import { chromium, expect } from '@playwright/test';
 import { build } from 'esbuild';
 import { Hono } from 'hono';
+import { serializeSigned } from 'hono/utils/cookie';
 import { features } from '../../apps/remix/app/components/prod-studio/features';
 import { createLiveDocumensoAuthGuard } from '../../apps/remix/server/api/prod-auth-guard';
-import { signProdBearerToken } from '../../core/prod-foundation/prod_auth_guard';
+import { csrfMiddleware } from '../../apps/remix/server/csrf-middleware';
+import type { HonoEnv } from '../../apps/remix/server/router';
 import { postgresTenantPolicy, protectProductionMutations } from '../../core/prod-foundation/tenant-policy';
 
 const run = async () => {
   const args = process.argv.slice(3);
-  const ids = args.filter((arg) => !arg.startsWith('--chromium='));
+  const ids = args.includes('--mounted')
+    ? Array.from(
+        readFileSync('apps/remix/server/router.ts', 'utf8').matchAll(
+          /app\.route\('\/api\/v2', createLive(F[0-9]{2})Route\(\)\);/g,
+        ),
+        (match) => `R33-${match[1]}`,
+      )
+    : args.filter((arg) => !arg.startsWith('--chromium='));
   const database = new URL(process.env.NEXT_PRIVATE_DATABASE_URL ?? '');
   if (
     !ids.length ||
-    !process.env.CI ||
+    process.env.CI !== 'true' ||
     !['localhost', '127.0.0.1'].includes(database.hostname) ||
     process.argv[2] !== '--disposable'
   ) {
@@ -26,17 +40,19 @@ const run = async () => {
   const secret = randomBytes(48).toString('hex');
   const env: Record<string, string> = {
     DOCUMENSO_PROD_SIGNING_SECRET: secret,
+    NEXTAUTH_SECRET: randomBytes(48).toString('hex'),
     DOCUMENSO_PROD_FEATURES: ids.join(','),
     DOCUMENSO_EMBED_SIGNING_KEY: generateKeyPairSync('ed25519')
       .privateKey.export({ type: 'pkcs8', format: 'pem' })
       .toString(),
     DOCUMENSO_WEBHOOK_ORIGINS: 'https://example.org',
   };
-  const token = signProdBearerToken(
-    { tenantId, actorId: '1', roles: ['admin'], email: 'admin@example.org', exp: Math.floor(Date.now() / 1000) + 600 },
-    secret,
-  );
-  const app = new Hono();
+  const app = new Hono<HonoEnv>();
+  app.use('/api/v2/*', async (c, next) => {
+    c.set('logger', logger);
+    await next();
+  });
+  app.use('/api/v2/*', csrfMiddleware);
   app.use(
     '/api/v2/documenso/*',
     protectProductionMutations(createLiveDocumensoAuthGuard(env), postgresTenantPolicy(prisma)),
@@ -80,7 +96,59 @@ const run = async () => {
       executablePath: args.find((arg) => arg.startsWith('--chromium='))?.slice('--chromium='.length),
     });
     try {
-      const page = await browser.newPage({ extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
+      const origin = `http://127.0.0.1:${address.port}`;
+      process.env.NEXT_PUBLIC_WEBAPP_URL = origin;
+      const user = await prisma.user.create({
+        data: { email: `studio-${tenantId}@example.org`, emailVerified: new Date() },
+      });
+      const groupId = randomUUID();
+      await prisma.organisation.create({
+        data: {
+          id: tenantId,
+          name: 'Disposable Studio test',
+          url: `studio-${tenantId}`,
+          type: 'ORGANISATION',
+          owner: { connect: { id: user.id } },
+          organisationClaim: {
+            create: {
+              id: randomUUID(),
+              teamCount: 1,
+              memberCount: 1,
+              envelopeItemCount: 5,
+              recipientCount: 5,
+              envelopeContentCount: 5,
+              envelopeContentImageCount: 5,
+              flags: {},
+              documentRateLimits: [],
+              emailRateLimits: [],
+              apiRateLimits: [],
+            },
+          },
+          organisationGlobalSettings: {
+            create: { id: randomUUID(), emailDocumentSettings: DEFAULT_DOCUMENT_EMAIL_SETTINGS },
+          },
+          organisationAuthenticationPortal: { create: { id: randomUUID() } },
+          groups: { create: { id: groupId, type: 'INTERNAL_ORGANISATION', organisationRole: 'ADMIN' } },
+        },
+      });
+      await prisma.organisationMember.create({
+        data: {
+          id: randomUUID(),
+          userId: user.id,
+          organisationId: tenantId,
+          organisationGroupMembers: { create: { id: randomUUID(), groupId } },
+        },
+      });
+      const token = generateSessionToken();
+      const session = await createSession(token, user.id, { ipAddress: '127.0.0.1', userAgent: 'Studio Playwright' });
+      const name = formatSecureCookieName('sessionId');
+      const signed = await serializeSigned(name, token, env.NEXTAUTH_SECRET);
+      const page = await browser.newPage();
+      await page
+        .context()
+        .addCookies([
+          { name, value: signed.slice(name.length + 1).split(';')[0], url: origin, httpOnly: true, sameSite: 'Lax' },
+        ]);
       page.on('pageerror', (error) => console.error(error.message));
       page.setDefaultTimeout(10000);
       for (const id of ids) {
@@ -88,7 +156,12 @@ const run = async () => {
         if (!definition) {
           throw new Error('Missing definition');
         }
-        await page.goto(`http://127.0.0.1:${address.port}/${id}`);
+        await page.goto(`${origin}/${id}`);
+        const refused = await page.request.post(origin + definition.apiPath, {
+          headers: { Origin: 'https://untrusted.invalid', 'x-tenant-id': tenantId },
+          data: {},
+        });
+        expect(refused.status()).toBe(403);
         const mutation = async (method: string, path: string, label: string, status: number) => {
           const [response] = await Promise.all([
             page.waitForResponse((r) => r.request().method() === method && new URL(r.url()).pathname.startsWith(path)),
@@ -100,17 +173,33 @@ const run = async () => {
         await expect(page.getByText('v1', { exact: true })).toBeVisible();
         await page.reload();
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
+        await page.getByRole('button', { name: 'Watch progress' }).click();
+        const progress = page.getByRole('complementary', { name: 'Live progress' });
+        await expect(progress).toContainText('Version 1 ·');
         await page.getByRole('button', { name: 'Update', exact: true }).click();
         await mutation('PATCH', definition.aliasPath, 'Apply Patch', 200);
         await expect(page.getByText('v2', { exact: true })).toBeVisible();
+        await expect(progress).toContainText('Version 2 ·');
         await mutation('DELETE', definition.aliasPath, 'Soft Delete', 200);
         await expect(page.getByRole('button', { name: 'Soft Delete' })).toHaveCount(0);
+        await expect(progress).toHaveCount(0);
         const ledger = await prisma.documensoProdUsageLedger.count({
           where: { tenant_id: tenantId, feature_code: id },
         });
         expect(ledger).toBe(1);
         console.log(id, 'passed');
       }
+      const first = features.find((feature) => feature.id === ids[0]);
+      if (!first) {
+        throw new Error('Missing feature');
+      }
+      const read = () => page.request.get(origin + first.aliasPath, { headers: { 'x-tenant-id': tenantId } });
+      expect((await read()).status()).toBe(200);
+      await prisma.organisationGroup.update({ where: { id: groupId }, data: { organisationRole: 'MEMBER' } });
+      expect((await read()).status()).toBe(403);
+      await prisma.session.delete({ where: { id: session.id } });
+      expect((await read()).status()).toBe(401);
+      console.log('Demoted and revoked sessions denied');
     } finally {
       await browser.close();
     }
