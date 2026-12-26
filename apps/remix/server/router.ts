@@ -17,6 +17,7 @@ import { migrateDeletedAccountServiceAccount } from '@documenso/lib/server-only/
 import { migrateLegacyServiceAccount } from '@documenso/lib/server-only/user/service-accounts/legacy-service-account';
 import { env } from '@documenso/lib/utils/env';
 import { logger } from '@documenso/lib/utils/logger';
+import { prisma } from '@documenso/prisma';
 import { openApiDocument } from '@documenso/trpc/server/open-api';
 import { Hono } from 'hono';
 import { contextStorage } from 'hono/context-storage';
@@ -24,10 +25,12 @@ import { cors } from 'hono/cors';
 import type { RequestIdVariables } from 'hono/request-id';
 import { requestId } from 'hono/request-id';
 import type { Logger } from 'pino';
-
+import { postgresTenantPolicy, protectProductionMutations } from '../../../core/prod-foundation/tenant-policy';
 import { aiRoute } from './api/ai/route';
 import { downloadRoute } from './api/download/download';
 import { filesRoute } from './api/files/files';
+import { createLiveDocumensoAuthGuard } from './api/prod-auth-guard';
+import { createLiveF06Route } from './api/prod-batch-2/f06-mount';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
 import { appMiddleware } from './middleware';
@@ -118,6 +121,14 @@ app.use(`/api/v2/*`, cors());
 app.use('/api/v2/*', apiV2RateLimitMiddleware);
 app.use(`/api/v2-beta/*`, cors());
 app.use('/api/v2-beta/*', apiV2RateLimitMiddleware);
+
+app.use('/api/v2/documenso/*', rejectEmbedSessionMiddleware);
+app.use(
+  '/api/v2/documenso/*',
+  protectProductionMutations(createLiveDocumensoAuthGuard(), postgresTenantPolicy(prisma)),
+);
+
+app.route('/api/v2', createLiveF06Route());
 
 // Auth server.
 app.route('/api/auth', auth);

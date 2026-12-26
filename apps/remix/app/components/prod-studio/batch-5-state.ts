@@ -18,19 +18,12 @@ export const BATCH_5_FEATURES: readonly Batch5FeatureMetadata[] = [
     apiPath: '/api/v2/documenso/edge-caching',
     aliasPath: '/api/v2/documenso/edge-caching-streaming-latency-optimization',
     defaultCreatePayload: {
-      policyName: 'envelope-read-edge-swr',
-      edgeRegions: ['iad', 'fra', 'sin'],
-      ttlSeconds: 120,
-      staleWhileRevalidateSeconds: 300,
-      streamingEnabled: true,
-      targetP95LatencyMs: 85,
-      bypassOnAuthHeader: true,
+      routePattern: 'route-pattern-01',
+      cacheTier: 'EDGE_CDN',
+      baselineP95Ms: 1,
+      observedP95Ms: 1,
     },
-    defaultUpdatePatch: {
-      status: 'POLICY_ACTIVE',
-      ttlSeconds: 180,
-      optimizationNote: 'Verified regional edge cache hit ratio and streaming TTFB budget',
-    },
+    defaultUpdatePatch: { status: 'SLA_MISSED' },
   },
   {
     id: 'R33-F22',
@@ -39,19 +32,13 @@ export const BATCH_5_FEATURES: readonly Batch5FeatureMetadata[] = [
     apiPath: '/api/v2/documenso/crdt-collab',
     aliasPath: '/api/v2/documenso/r11-crdt-multiplayer-co-editing-presence',
     defaultCreatePayload: {
-      sessionName: 'msa-redline-room-q4',
-      crdtEngine: 'yjs-v13',
-      maxConcurrentEditors: 25,
-      presenceHeartbeatMs: 2500,
-      snapshotIntervalOps: 200,
-      endToEndIntegrityCheck: true,
-      allowGuestReadOnly: false,
+      documentId: 'document-id-01',
+      localStateVector: { amount: 100 },
+      incomingStateVector: { amount: 100 },
+      deltaUpdateBase64: 'AQIDBA==',
+      activePeers: [{ peerId: 'peer-id-01', displayName: 'display-name-01', cursorPage: 1 }],
     },
-    defaultUpdatePatch: {
-      status: 'SESSION_ACTIVE',
-      maxConcurrentEditors: 40,
-      collabNote: 'Verified CRDT state vector convergence and presence fanout',
-    },
+    defaultUpdatePatch: { status: 'COMPACTING' },
   },
   {
     id: 'R33-F23',
@@ -59,20 +46,8 @@ export const BATCH_5_FEATURES: readonly Batch5FeatureMetadata[] = [
     summary: 'Tenant-scoped KPI widgets, signed embed tokens, and scheduled executive completion-rate digests.',
     apiPath: '/api/v2/documenso/embedded-analytics',
     aliasPath: '/api/v2/documenso/r37-embedded-analytics-executive-dashboards',
-    defaultCreatePayload: {
-      dashboardName: 'executive-signing-velocity',
-      refreshIntervalSeconds: 300,
-      metrics: ['completion_rate', 'median_time_to_sign', 'drop_off_stage'],
-      embedOriginAllowlist: ['https://app.documenso.com'],
-      signedEmbedTtlMinutes: 60,
-      includeBenchmarks: true,
-      exportFormats: ['json', 'csv'],
-    },
-    defaultUpdatePatch: {
-      status: 'DASHBOARD_PUBLISHED',
-      refreshIntervalSeconds: 180,
-      analyticsNote: 'Verified scoped embed token signing and KPI rollup accuracy',
-    },
+    defaultCreatePayload: { dashboardId: 'dashboard-id-01', allowedMetrics: ['allowed-metrics-01'] },
+    defaultUpdatePatch: { status: 'PAUSED' },
   },
   {
     id: 'R33-F24',
@@ -81,19 +56,12 @@ export const BATCH_5_FEATURES: readonly Batch5FeatureMetadata[] = [
     apiPath: '/api/v2/documenso/pdf-export',
     aliasPath: '/api/v2/documenso/r01-deterministic-pdf-branded-report-export',
     defaultCreatePayload: {
-      profileName: 'enterprise-branded-audit-pdf',
-      rendererVersion: 'pdf-engine-2.4',
-      deterministicTimestamps: true,
-      embedFonts: true,
-      brandThemeId: 'theme_default_corp',
-      includeCertificatePage: true,
-      checksumAlgorithm: 'SHA-256',
+      templateId: 'template-id-01',
+      pdfConformance: 'PDF_A_1B',
+      brandTitle: 'brand-title-01',
+      sections: [{ heading: 'heading-01', body: 'body-01' }],
     },
-    defaultUpdatePatch: {
-      status: 'PROFILE_VERIFIED',
-      includeCertificatePage: true,
-      exportNote: 'Confirmed byte-for-byte deterministic PDF rendering and brand header layout',
-    },
+    defaultUpdatePatch: { status: 'RENDERED' },
   },
   {
     id: 'R33-F25',
@@ -101,345 +69,7 @@ export const BATCH_5_FEATURES: readonly Batch5FeatureMetadata[] = [
     summary: 'Percentage-based progressive rollouts, deterministic cohort bucketing, and emergency kill switches.',
     apiPath: '/api/v2/documenso/feature-flags',
     aliasPath: '/api/v2/documenso/r16-feature-flags-controlled-rollout-sdk',
-    defaultCreatePayload: {
-      flagKey: 'signing_flow_v3_streaming',
-      rolloutPercentage: 10,
-      bucketingAttribute: 'organizationId',
-      environments: ['staging', 'production'],
-      killSwitchEnabled: false,
-      sdkCacheTtlSeconds: 30,
-      defaultVariant: false,
-    },
-    defaultUpdatePatch: {
-      status: 'ROLLOUT_EXPANDED',
-      rolloutPercentage: 25,
-      rolloutNote: 'Error budget healthy; expanded controlled rollout cohort from 10% to 25%',
-    },
+    defaultCreatePayload: { flagKey: 'signing_v2', subjectId: 'subject-id-01', rolloutPct: 1 },
+    defaultUpdatePatch: { status: 'PAUSED' },
   },
 ];
-
-export type Batch5HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
-
-export type Batch5RequestOptions = {
-  readonly method: Batch5HttpMethod;
-  readonly apiKey?: string;
-  readonly idempotencyKey?: string;
-  readonly body?: unknown;
-};
-
-export type Batch5Record = {
-  readonly id: string;
-  readonly version: number;
-  readonly status: string;
-  readonly auditChecksum: string;
-  readonly updatedAt?: string;
-  readonly createdAt?: string;
-  readonly payload?: Readonly<Record<string, unknown>>;
-};
-
-export type Batch5UiState =
-  | {
-      readonly kind: 'loading';
-      readonly records: readonly Batch5Record[];
-      readonly message: string;
-    }
-  | {
-      readonly kind: 'empty';
-      readonly records: readonly Batch5Record[];
-      readonly message: string;
-    }
-  | {
-      readonly kind: 'degraded';
-      readonly records: readonly Batch5Record[];
-      readonly statusCode: number;
-      readonly message: string;
-      readonly retryAfterSeconds?: number;
-    }
-  | {
-      readonly kind: 'error';
-      readonly records: readonly Batch5Record[];
-      readonly statusCode?: number;
-      readonly message: string;
-    }
-  | {
-      readonly kind: 'success';
-      readonly records: readonly Batch5Record[];
-      readonly message: string;
-    };
-
-export type ParseBatch5ResponseInput = {
-  readonly isLoading?: boolean;
-  readonly httpStatus?: number;
-  readonly body?: unknown;
-  readonly networkError?: string | null;
-};
-
-export type MutationFeedback = {
-  readonly tone: 'success' | 'error' | 'degraded';
-  readonly message: string;
-};
-
-export type EditingTarget = {
-  readonly id: string;
-  readonly expectedVersion: number;
-  readonly patchText: string;
-};
-
-export const SECONDARY_BUTTON_CLASS = [
-  'rounded-md border border-border bg-background px-3 py-1.5',
-  'text-sm font-medium text-foreground hover:bg-muted disabled:opacity-50',
-].join(' ');
-
-export const PRIMARY_BUTTON_CLASS = [
-  'rounded-md bg-primary px-4 py-1.5 text-sm font-medium',
-  'text-primary-foreground hover:opacity-90 disabled:opacity-50',
-].join(' ');
-
-export const ROW_UPDATE_BUTTON_CLASS = [
-  'rounded border border-border px-2.5 py-1 text-xs font-medium',
-  'text-foreground hover:bg-muted disabled:opacity-50',
-].join(' ');
-
-export const ROW_DELETE_BUTTON_CLASS = [
-  'rounded border border-destructive/40 px-2.5 py-1 text-xs font-medium',
-  'text-destructive hover:bg-destructive/10 disabled:opacity-50',
-].join(' ');
-
-export const DEGRADED_BANNER_CLASS = [
-  'flex flex-col gap-2 rounded-md border border-amber-500/50',
-  'bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200',
-].join(' ');
-
-export const ERROR_BANNER_CLASS = [
-  'flex flex-col gap-2 rounded-md border border-destructive/50',
-  'bg-destructive/10 p-4 text-sm text-destructive',
-].join(' ');
-
-export const LOADING_BOX_CLASS = [
-  'flex items-center justify-center rounded-md border border-dashed',
-  'border-border py-10 text-sm text-muted-foreground',
-].join(' ');
-
-export function isRecordObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function readStringField(record: Record<string, unknown>, keys: readonly string[], fallback: string): string {
-  for (const key of keys) {
-    const candidate = record[key];
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim();
-    }
-  }
-  return fallback;
-}
-
-function readNumberField(record: Record<string, unknown>, keys: readonly string[], fallback: number): number {
-  for (const key of keys) {
-    const candidate = record[key];
-    if (typeof candidate === 'number' && Number.isFinite(candidate)) {
-      return candidate;
-    }
-  }
-  return fallback;
-}
-
-export function extractMessageFromBody(body: unknown): string | undefined {
-  if (!isRecordObject(body)) {
-    return undefined;
-  }
-  const directMessage = readStringField(body, ['message', 'error', 'detail', 'reason'], '');
-  if (directMessage.length > 0) {
-    return directMessage;
-  }
-  if (isRecordObject(body.error)) {
-    const nestedMessage = readStringField(body.error, ['message', 'detail', 'code'], '');
-    if (nestedMessage.length > 0) {
-      return nestedMessage;
-    }
-  }
-  return undefined;
-}
-
-function normalizeRecord(raw: unknown, index: number): Batch5Record | null {
-  if (!isRecordObject(raw)) {
-    return null;
-  }
-  const id = readStringField(raw, ['id', 'recordId', '_id'], `record-${index + 1}`);
-  const version = readNumberField(raw, ['version', 'lockVersion'], 1);
-  const status = readStringField(raw, ['status', 'state'], 'active');
-  const auditChecksum = readStringField(
-    raw,
-    ['auditChecksum', 'audit_checksum', 'checksum', 'integrityHash'],
-    'unverified',
-  );
-  const updatedAt = readStringField(raw, ['updatedAt', 'updated_at'], '');
-  const createdAt = readStringField(raw, ['createdAt', 'created_at'], '');
-  const payload = isRecordObject(raw.payload) ? raw.payload : undefined;
-
-  return {
-    id,
-    version,
-    status,
-    auditChecksum,
-    updatedAt: updatedAt.length > 0 ? updatedAt : undefined,
-    createdAt: createdAt.length > 0 ? createdAt : undefined,
-    payload,
-  };
-}
-
-function extractRawRecords(body: unknown): readonly unknown[] {
-  if (Array.isArray(body)) {
-    return body;
-  }
-  if (!isRecordObject(body)) {
-    return [];
-  }
-  const collectionKeys = ['items', 'records', 'data', 'results'] as const;
-  for (const key of collectionKeys) {
-    const candidate = body[key];
-    if (Array.isArray(candidate)) {
-      return candidate;
-    }
-  }
-  if (isRecordObject(body.record)) {
-    return [body.record];
-  }
-  if (isRecordObject(body.item)) {
-    return [body.item];
-  }
-  if (typeof body.id === 'string' && body.id.length > 0) {
-    return [body];
-  }
-  return [];
-}
-
-export function generateIdempotencyKey(featureId: Batch5FeatureId): string {
-  const prefix = featureId.toLowerCase();
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}-${suffix}`;
-}
-
-export function truncateChecksum(checksum: string, maxLength = 14): string {
-  if (checksum.length <= maxLength) {
-    return checksum;
-  }
-  return `${checksum.slice(0, maxLength)}...`;
-}
-
-export function buildBatch5RequestInit(options: Batch5RequestOptions): RequestInit {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-  };
-
-  if (options.apiKey !== undefined) {
-    const trimmedKey = options.apiKey.trim();
-    if (trimmedKey.length > 0) {
-      headers['x-api-key'] = trimmedKey;
-    }
-  }
-
-  if (options.idempotencyKey !== undefined) {
-    const trimmedIdempotency = options.idempotencyKey.trim();
-    if (trimmedIdempotency.length > 0) {
-      headers['Idempotency-Key'] = trimmedIdempotency;
-    }
-  }
-
-  const init: RequestInit = {
-    method: options.method,
-    credentials: 'include',
-    headers,
-  };
-
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(options.body);
-  }
-
-  return init;
-}
-
-export function parseBatch5UiState(input: ParseBatch5ResponseInput): Batch5UiState {
-  if (input.isLoading === true) {
-    return {
-      kind: 'loading',
-      records: [],
-      message: 'Loading feature records...',
-    };
-  }
-
-  if (typeof input.networkError === 'string' && input.networkError.trim().length > 0) {
-    return {
-      kind: 'error',
-      records: [],
-      message: input.networkError.trim(),
-    };
-  }
-
-  if (input.httpStatus === 503) {
-    const message =
-      extractMessageFromBody(input.body) ??
-      'Circuit breaker is open (HTTP 503). Upstream provider is temporarily degraded.';
-    const retryAfterSeconds = isRecordObject(input.body)
-      ? readNumberField(input.body, ['retryAfterSeconds', 'retry_after_seconds', 'retryAfter'], 0)
-      : 0;
-
-    return {
-      kind: 'degraded',
-      records: [],
-      statusCode: 503,
-      message,
-      retryAfterSeconds: retryAfterSeconds > 0 ? retryAfterSeconds : undefined,
-    };
-  }
-
-  if (input.httpStatus !== undefined && (input.httpStatus < 200 || input.httpStatus >= 300)) {
-    const message = extractMessageFromBody(input.body) ?? `Request failed with HTTP ${input.httpStatus}.`;
-    return {
-      kind: 'error',
-      records: [],
-      statusCode: input.httpStatus,
-      message,
-    };
-  }
-
-  const normalizedRecords: Batch5Record[] = [];
-  const rawItems = extractRawRecords(input.body);
-  for (let idx = 0; idx < rawItems.length; idx += 1) {
-    const item = normalizeRecord(rawItems[idx], idx);
-    if (item !== null) {
-      normalizedRecords.push(item);
-    }
-  }
-
-  if (normalizedRecords.length === 0) {
-    return {
-      kind: 'empty',
-      records: [],
-      message: 'No records exist for this feature yet. Create one below to get started.',
-    };
-  }
-
-  const pluralSuffix = normalizedRecords.length === 1 ? '' : 's';
-  return {
-    kind: 'success',
-    records: normalizedRecords,
-    message: `Loaded ${normalizedRecords.length} record${pluralSuffix}.`,
-  };
-}
-
-export async function readResponseJsonSafe(response: Response): Promise<unknown> {
-  const rawText = await response.text();
-  if (rawText.trim().length === 0) {
-    return null;
-  }
-  try {
-    return JSON.parse(rawText) as unknown;
-  } catch {
-    return { message: rawText };
-  }
-}

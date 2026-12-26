@@ -35,7 +35,7 @@ export const f06CalculatedFieldSchema = z.object({
 export const f06CreateSchema = z.object({
   templateId: z.string().min(1).max(128),
   documentId: z.string().min(1).max(128),
-  fieldValues: z.record(z.string().max(64), z.union([z.number(), z.string().max(256), z.boolean()])),
+  fieldValues: z.record(z.string().max(64), z.union([z.number().finite(), z.string().max(256), z.boolean()])),
   calculatedFields: z.array(f06CalculatedFieldSchema).min(1).max(64),
   rankingSignals: z
     .array(
@@ -53,7 +53,9 @@ export const f06CreateSchema = z.object({
 export const f06UpdateSchema = z.object({
   expectedVersion: z.number().int().positive(),
   status: z.enum(['PLANNED', 'EVALUATED', 'LOCKED', 'ARCHIVED']),
-  fieldValues: z.record(z.string().max(64), z.union([z.number(), z.string().max(256), z.boolean()])).optional(),
+  fieldValues: z
+    .record(z.string().max(64), z.union([z.number().finite(), z.string().max(256), z.boolean()]))
+    .optional(),
   note: z.string().max(512).optional(),
 });
 
@@ -134,6 +136,51 @@ const evaluateCondition = (
   return false;
 };
 
+const orderCalculations = (fields: F06CreateInput['calculatedFields'], inputs: F06CreateInput['fieldValues']) => {
+  const definitions = new Map(fields.map((field) => [field.key, field]));
+  const ordered: F06CreateInput['calculatedFields'] = [];
+  const active = new Set<string>();
+  const complete = new Set<string>();
+  if (definitions.size !== fields.length) {
+    throw new RangeError('Calculated field keys must be unique');
+  }
+  const visit = (key: string) => {
+    if (complete.has(key)) {
+      return;
+    }
+    if (active.has(key)) {
+      throw new RangeError('Circular calculation or visibility condition');
+    }
+    const field = definitions.get(key);
+    if (!field) {
+      if (!Object.hasOwn(inputs, key)) {
+        throw new RangeError('Unknown field in formula');
+      }
+      return;
+    }
+    if (Object.hasOwn(inputs, key) || ['__proto__', 'constructor', 'prototype'].includes(key)) {
+      throw new RangeError('Formula keys cannot shadow input fields or reserved names');
+    }
+    if (field.operation === 'PERCENTAGE' && field.operands.length !== 2) {
+      throw new RangeError('Percentage requires a base and a rate');
+    }
+    active.add(key);
+    for (const dependency of [
+      ...field.operands,
+      ...field.visibilityConditions.map((condition) => condition.fieldKey),
+    ]) {
+      visit(dependency);
+    }
+    active.delete(key);
+    complete.add(key);
+    ordered.push(field);
+  };
+  for (const field of fields) {
+    visit(field.key);
+  }
+  return ordered;
+};
+
 export const evaluateSafeCalculatedFields = (
   calculatedFields: F06CreateInput['calculatedFields'],
   fieldValues: F06CreateInput['fieldValues'],
@@ -152,9 +199,12 @@ export const evaluateSafeCalculatedFields = (
 
   const evaluatedFields: F06EvaluatedField[] = [];
 
-  for (const field of calculatedFields) {
+  const values = { ...fieldValues };
+  for (const field of orderCalculations(calculatedFields, fieldValues)) {
     predicatePushdownCount += field.visibilityConditions.length;
-    const visible = field.visibilityConditions.every((cond) => evaluateCondition(cond, fieldValues));
+    const visible = field.visibilityConditions.every(
+      (cond) => Object.hasOwn(values, cond.fieldKey) && evaluateCondition(cond, values),
+    );
 
     if (!visible) {
       evaluatedFields.push({
@@ -166,7 +216,13 @@ export const evaluateSafeCalculatedFields = (
       continue;
     }
 
-    const nums = field.operands.map((op) => computedNumbers.get(op) ?? 0);
+    const nums = field.operands.map((op) => {
+      const number = computedNumbers.get(op);
+      if (number === undefined) {
+        throw new RangeError('A visible formula needs visible numeric operands');
+      }
+      return number;
+    });
     let result = 0;
 
     if (field.operation === 'SUM') {
@@ -185,7 +241,11 @@ export const evaluateSafeCalculatedFields = (
       result = (base * pct) / 100;
     }
 
+    if (!Number.isFinite(result)) {
+      throw new RangeError('Non-finite result');
+    }
     const rounded = Number(result.toFixed(4));
+    values[field.key] = rounded;
     computedNumbers.set(field.key, rounded);
 
     evaluatedFields.push({
@@ -196,8 +256,9 @@ export const evaluateSafeCalculatedFields = (
     });
   }
 
+  const byKey = new Map(evaluatedFields.map((field) => [field.key, field]));
   return {
-    evaluatedFields,
+    evaluatedFields: calculatedFields.flatMap((field) => byKey.get(field.key) ?? []),
     predicatePushdownCount,
   };
 };
@@ -255,10 +316,22 @@ export const createF06DynamicFieldsService = (deps: {
       };
     }
 
-    const { evaluatedFields, predicatePushdownCount } = evaluateSafeCalculatedFields(
-      rawInput.calculatedFields,
-      rawInput.fieldValues,
-    );
+    let evaluation: ReturnType<typeof evaluateSafeCalculatedFields>;
+    try {
+      evaluation = evaluateSafeCalculatedFields(rawInput.calculatedFields, rawInput.fieldValues);
+    } catch (error) {
+      if (!(error instanceof RangeError)) {
+        throw error;
+      }
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_FORMULA',
+        message: error.message,
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+    const { evaluatedFields, predicatePushdownCount } = evaluation;
     const reciprocalRankScores = computeReciprocalRankFusion(rawInput.rankingSignals);
     const requestHash = computePayloadHash(rawInput);
     const planChecksumHex = hmacSha256Hex(
@@ -419,10 +492,22 @@ export const createF06DynamicFieldsService = (deps: {
     const nextFieldValues = input.fieldValues
       ? { ...prevPayload.fieldValues, ...input.fieldValues }
       : prevPayload.fieldValues;
-    const { evaluatedFields, predicatePushdownCount } = evaluateSafeCalculatedFields(
-      prevPayload.calculatedFields,
-      nextFieldValues,
-    );
+    let evaluation: ReturnType<typeof evaluateSafeCalculatedFields>;
+    try {
+      evaluation = evaluateSafeCalculatedFields(prevPayload.calculatedFields, nextFieldValues);
+    } catch (error) {
+      if (!(error instanceof RangeError)) {
+        throw error;
+      }
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_FORMULA',
+        message: error.message,
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+    const { evaluatedFields, predicatePushdownCount } = evaluation;
 
     const prevChain = Array.isArray(prevPayload.auditChain) ? prevPayload.auditChain : [];
     const nextChain = appendAuditTransition(prevChain, {
