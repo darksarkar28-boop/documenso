@@ -21,29 +21,41 @@ export const F03_EVENT_SOURCE = '/documenso/r34-ocr-r38-ai-auto-field-placement'
 
 export const f03FieldTypeSchema = z.enum(['SIGNATURE', 'DATE', 'INITIALS', 'NAME', 'EMAIL', 'TEXT', 'CHECKBOX']);
 
-export const f03OcrTokenSchema = z.object({
-  text: z.string().min(1).max(256),
-  page: z.number().int().min(1),
-  x: z.number().min(0).max(1),
-  y: z.number().min(0).max(1),
-  width: z.number().gt(0).max(1),
-  height: z.number().gt(0).max(1),
-  confidence: z.number().min(0).max(1).optional(),
-});
+export const f03OcrTokenSchema = z
+  .object({
+    text: z
+      .string()
+      .max(256)
+      .transform((value) => value.normalize('NFKC').trim())
+      .pipe(
+        z
+          .string()
+          .min(1)
+          .max(256)
+          .refine((value) => !/[\p{Cc}\p{Cf}]/u.test(value), 'Control characters are not valid OCR input'),
+      ),
+    page: z.number().int().min(1).max(10000),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().gt(0).max(1),
+    height: z.number().gt(0).max(1),
+    confidence: z.number().min(0).max(1).optional(),
+  })
+  .refine((box) => box.x + box.width <= 1 && box.y + box.height <= 1, 'Token box exceeds the page');
 
 export const f03FieldDeltaSchema = z.object({
   fieldId: z.string().min(1).max(128),
   fieldType: f03FieldTypeSchema,
   recipientRole: z.string().min(1).max(64).default('SIGNER_1'),
-  page: z.number().int().min(1),
+  page: z.number().int().min(1).max(10000),
   x: z.number().min(0).max(1),
   y: z.number().min(0).max(1),
   width: z.number().gt(0).max(1),
   height: z.number().gt(0).max(1),
   confidence: z.number().min(0).max(1).default(1),
-  lamportClock: z.number().int().min(0),
+  lamportClock: z.number().int().safe().min(0),
   actorId: z.string().min(1).max(128).optional(),
-  vectorClock: z.record(z.string(), z.number().int().min(0)).optional(),
+  vectorClock: z.record(z.string(), z.number().int().safe().min(0)).optional(),
   operation: z.enum(['UPSERT', 'DELETE']).default('UPSERT'),
   label: z.string().max(128).optional(),
 });
@@ -601,7 +613,7 @@ export const reconcileFieldDeltas = (
 };
 
 const normalizeDeltaInput = (delta: F03FieldDeltaInput, defaultActorId: string): FieldDeltaRecord => {
-  const actorId = delta.actorId ?? defaultActorId;
+  const actorId = defaultActorId;
   return {
     fieldId: delta.fieldId,
     fieldType: delta.fieldType,
@@ -614,7 +626,7 @@ const normalizeDeltaInput = (delta: F03FieldDeltaInput, defaultActorId: string):
     confidence: delta.confidence,
     lamportClock: delta.lamportClock,
     actorId,
-    vectorClock: mergeVectorClocks(delta.vectorClock ?? {}, undefined, actorId, delta.lamportClock),
+    vectorClock: mergeVectorClocks({}, undefined, actorId, delta.lamportClock),
     operation: delta.operation,
     ...(delta.label !== undefined ? { label: delta.label } : {}),
   };

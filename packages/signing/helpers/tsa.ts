@@ -2,28 +2,31 @@ import { NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY } from '@documenso/lib/constan
 import { HttpTimestampAuthority } from '@libpdf/core';
 import { once } from 'remeda';
 
-const setupTimestampAuthorities = once(() => {
-  const timestampAuthority = NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY();
-
-  if (!timestampAuthority) {
-    return null;
+export const parseTimestampAuthorityUrls = (setting?: string): string[] => {
+  if (!setting) {
+    return [];
   }
 
-  const timestampAuthorities = timestampAuthority
-    .trim()
-    .split(',')
-    .filter(Boolean)
-    .map((url) => {
-      return new HttpTimestampAuthority(url);
-    });
+  return setting.split(',').map((entry) => {
+    const url = entry.trim();
 
-  return timestampAuthorities;
-});
+    // Invalid configuration must not silently downgrade signing to an untimestamped signature.
+    if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) {
+      throw new Error('Invalid URL in NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY');
+    }
+
+    return url;
+  });
+};
+
+const setupTimestampAuthorities = once(() =>
+  parseTimestampAuthorityUrls(NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY()).map((url) => new HttpTimestampAuthority(url)),
+);
 
 export const getTimestampAuthority = () => {
   const authorities = setupTimestampAuthorities();
 
-  if (!authorities) {
+  if (authorities.length === 0) {
     return null;
   }
 

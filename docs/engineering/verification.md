@@ -2,9 +2,21 @@
 
 This document defines the mandatory local and CI verification commands, 4-layer completion bar, tracker safety rules, and evidence requirements for `darksarkar28-boop/documenso`.
 
+## Stacked deployment contract
+
+The `/api/v2/documenso/*` control routes accept up to 1 MiB per mutation, measured in bytes. Larger bodies return HTTP 413 with `PAYLOAD_TOO_LARGE` before JSON validation. Send binary uploads through the files API and reference the resulting resource in the control request. Split bulk metadata into smaller batches with distinct idempotency keys.
+
+1. Use Node 24, npm 11.19.1 and PostgreSQL 15. Use a dedicated disposable database for integration tests. Start development services with `npm run dx:up`, copy `.env.example` only if `.env` is absent, run `npm ci`, then generate and migrate as below. Repeat deploy to verify idempotence. The tenant policy migration adds one bucket per active organisation. Application rollback can leave that table in place. Do not roll back usage or audit records with the application.
+2. Supply a distinct server-only `DOCUMENSO_PROD_SIGNING_SECRET` from a secret manager (at least 32 random bytes). Rotation invalidates outstanding v1 bearer tokens. Keep `NEXTAUTH_SECRET` separate for session signatures. Send only one explicit credential. Session calls must come from the configured origin and include `x-tenant-id` when the user belongs to more than one organisation.
+3. Mount each reviewed feature under `/api/v2` **after** the shared CSRF, rate and mutation middleware and **before** the tRPC catch-all. Use the same server-side feature gate for both aliases. The base PR has no downstream feature implementations. `DOCUMENSO_PROD_FEATURES` is a comma-separated Studio display list (e.g. `R33-F01,R33-F03`), default empty. It does not grant access. Enable a console only after the corresponding route is deployed. Disable the feature on the server before removing the display entry.
+4. Send `Idempotency-Key` on create and `expectedVersion` in a patch. Send the current quoted version on deletion, e.g. `If-Match: "2"`. Missing or malformed preconditions return 428. Refresh on 409, then ask the user to reconcile edits. Reuse a key only for an unchanged request. A deleted key cannot replay private data. Ledger rows remain available for reconciliation.
+5. The admission policy charges writes once for either alias. A 60-token burst refills at 30/s. Five server failures within 30 seconds open a per-tenant circuit. Honour Retry-After on 429 and 503. Monitor database errors separately. Standalone route tests must mount `protectProductionMutations(guard, postgresTenantPolicy(prisma))` before the handler and isolate their PostgreSQL tenant IDs. Use `CI=true npm run test:dev -w @documenso/app-tests -- production-studio.spec.ts` with a running application for the signed-session browser check.
+
+If timestamping is required, configure `NEXT_PRIVATE_SIGNING_TIMESTAMP_AUTHORITY` as comma-separated HTTP(S) URLs. An empty setting opts out. Invalid entries fail signing before authority selection. Never put signing secrets in public environment variables.
+
 ## Exact Local & CI Verification Commands
 
-Run every command from the repository root (`/tmp/documenso-prod` or your local clone) before marking a PR ready for review.
+Run every command from the repository root in a disposable development environment before marking a PR ready for review.
 
 ### 1. Formatting & Lint (Biome)
 
@@ -15,19 +27,19 @@ npx biome check .
 ### 2. Strict TypeScript Typecheck
 
 ```bash
-npx tsc --noEmit --strict --verbatimModuleSyntax
+npm run typecheck -w @documenso/remix
 ```
 
 For targeted package or foundation checks:
 
 ```bash
-npx tsc --noEmit --strict --verbatimModuleSyntax -p tsconfig.json
+npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node core/prod-foundation/*.ts core/prod-batch-*/*.ts core/prod-batch-*/__tests__/*.ts
 ```
 
 ### 3. Prisma Schema Validation
 
 ```bash
-npx prisma validate --schema=packages/prisma/schema.prisma
+npm run with:env -- prisma validate --schema=packages/prisma/schema.prisma
 ```
 
 When schema models or migrations change, also regenerate the client and verify migrations apply cleanly:
@@ -40,7 +52,9 @@ npm run prisma:migrate-deploy
 ### 4. Automated Test Suite with JSON Report (Vitest)
 
 ```bash
-npx vitest run --reporter=json --outputFile=vitest-report.json
+npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=vitest-report.json
+npm test -w @documenso/lib
+npm test -w @documenso/signing -- --run
 ```
 
 All tests must achieve a **100% pass rate** (`numTotalTests > 0`, `numFailedTests === 0`, `numPendingTests === 0`, `numTodoTests === 0`, `success === true`). Using `.skip()`, `.only()`, or `continue-on-error: true` is forbidden.
@@ -107,3 +121,29 @@ Master tracking issues (`#1` and `#2`) coordinate multi-PR delivery waves and mu
 Every PR must include concrete, reproducible proof in `## Before-Fix / Negative-Case Proof`:
 1. **Before-Fix Proof** (for bug fixes and hardening PRs): The exact failing command, test output, or reproduction payload observed before the patch.
 2. **Negative-Case Proof** (for all PRs): Exact test cases and commands demonstrating that unauthorized callers, cross-tenant requests, spoofed identity/role headers, malformed inputs, and invariant violations fail safely with the expected status/error code.
+
+## Collection validation and dependency checks
+
+Run `npm ci` with lifecycle scripts enabled. The root postinstall must apply both patches or installation fails. The Docker build and runtime stages copy the patches before installing dependencies. Run `npx vitest run --config core/prod-foundation/vitest.config.ts validation-limits.test.ts` after changing validation dependencies.
+
+The application still uses Zod 3.25.76. The local patch rejects oversized bounded arrays before element validation, rejects oversized v3 sets, and checks the error count between batches of up to 64 elements in asynchronous array validation. Synchronous validation checks between elements. A single element can emit multiple issues. Keep request size limits in place. The regression tests exercise CommonJS and ESM, including the embedded v4 array parser. Installations with scripts disabled lack this protection.
+
+Run `npm audit --audit-level=high` and repeat with `--omit=dev`. The version scanner continues to flag Zod, Inngest and the Plain SDK for GHSA-mrhx-c7xc-m3w5. Track the migration of all consumers to a supported patched release. Remove the backport only after verifying both module formats and the service contracts. The CLI installer requires the updated tar extraction API in inngest-cli 1.58.1 or newer.
+
+## Integrating a Studio feature
+
+Work on the existing feature branch. Preserve both the feature commit and the reviewed foundation in its history. Keep the foundation branch available to older PRs. When a child is ready for the default branch, retarget it to main and rerun the full application, Docker, CodeQL and browser jobs.
+
+1. Register the live factory after the shared production middleware and before the v2 catch-all. During a merge keep every existing import and mount, sorted by feature number. Wrap the live authentication guard in `tenantFeatureGuard` so the canonical endpoint and alias enforce the same policy.
+2. Keep the global switch and the organisation list disabled by default. For example, in a disposable test deployment for F06, set `DOCUMENSO_PROD_FEATURES=R33-F06`, `DOCUMENSO_PROD_TENANTS_R33_F06=org_test` and an independent high-entropy `DOCUMENSO_PROD_SIGNING_SECRET`. Restart the server. Use an administrator session in the listed organisation. A team key cannot administer organisation-wide data. Never trust tenant or role claims supplied directly in a form.
+3. Exercise the shipped Studio template against the live factory. POST with an Idempotency-Key of at least eight characters, then GET through the alias. Include expectedVersion in PATCH and a quoted If-Match version in DELETE. After a conflict reload the record. Retry a transient failure with the original key. Never retry a changed payload with that key.
+4. Add a PostgreSQL contract file alongside the isolated tests. Call `verifyStudioFeature` with the live factory and a tenant-limited cleanup callback. Cover distinct domain risks separately. Check that a cross-tenant request cannot expose the resource, concurrent duplicate creates charge once, stale changes fail and deleted state is hidden.
+5. Run the native migrations twice, the production Vitest configuration, strict batch type checks, Biome and Remix type checking. Use the following browser check from the repository root with a disposable migrated database on loopback. Substitute the ID implemented on your branch. Pass `--chromium=/path/to/chromium` only when using a system browser.
+
+```sh
+CI=true node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-studio-browser.ts --disposable R33-F06
+```
+
+The browser check starts a temporary loopback server, mounts the selected Hono factories, bundles the real console, uses a short-lived signed administrator token and checks persisted create, reload, alias update, deletion and retained usage. It leaves test tombstones and ledger entries in the disposable database. It does not exercise the Remix session loader or an external provider. Validate the actual application and applicable integrations separately.
+
+To roll back, remove the organisation or feature from both configurations and restart the app. Keep the audit chain, usage and tombstones. No schema change or backfill is needed for this routing layer. Document additional secrets, data migrations, recovery steps, pending integration work and evidence on each PR. Keep #1, #2, #11 and #85 open.

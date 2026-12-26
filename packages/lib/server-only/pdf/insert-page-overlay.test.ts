@@ -316,18 +316,15 @@ describe('insertPageOverlays', () => {
     expectAligned(await roundtrip({}));
   }, 60000);
 
-  // The following tests depend on @libpdf/core resolving inherited page
-  // attributes and offset MediaBox/CropBox values correctly, which is fixed in
-  // the next patch release. Re-enable them once the library is upgraded.
-  it.skip('aligns with the client on a page with an offset crop box', async () => {
+  it('aligns with the client on a page with an offset crop box', async () => {
     expectAligned(await roundtrip({ cropBox: [30, 40, 582, 752] }));
   }, 60000);
 
-  it.skip('aligns with the client on a page with an offset media box', async () => {
+  it('aligns with the client on a page with an offset media box', async () => {
     expectAligned(await roundtrip({ mediaBox: [20, 30, 632, 822] }));
   }, 60000);
 
-  it.skip('aligns with the client on a page with inherited attributes', async () => {
+  it('aligns with the client on a page with inherited attributes', async () => {
     expectAligned(await roundtrip({ rotation: 90, inherit: true }));
   }, 60000);
 
@@ -343,8 +340,14 @@ describe('insertPageOverlays', () => {
     expectAligned(await roundtrip({ rotation: 270 }));
   }, 60000);
 
-  it.skip('aligns with the client on a rotated page with an offset crop box', async () => {
+  it('aligns with the client on a rotated page with an offset crop box', async () => {
     expectAligned(await roundtrip({ rotation: 90, cropBox: [30, 40, 582, 752] }));
+  }, 60000);
+
+  it.each([
+    0, 90, 180, 270,
+  ] as const)('places a shifted crop inside negative media bounds at %i degrees', async (rotation) => {
+    expectAligned(await roundtrip({ mediaBox: [-50, -90, 562, 702], cropBox: [-30, -40, 512, 642], rotation }));
   }, 60000);
 
   it('aligns with the client on a page with a fractional size, within the accepted residual', async () => {
