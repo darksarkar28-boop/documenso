@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   createF11TelemetrySloService,
@@ -11,6 +10,7 @@ import {
   windowMetrics,
 } from '../../../../../core/prod-batch-3/f11_telemetry_slo';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 export const F11_DEDICATED_BASE_PATH = '/documenso/telemetry-slo';
 export const F11_ROADMAP_ALIAS_PATH = '/documenso/r07-telemetry-error-usage-metering-hook';
@@ -170,7 +170,7 @@ export const createF11TelemetrySloRoute = (deps: {
       );
     });
 
-    sub.get('/:id/events', async (c) => {
+    sub.get('/:id/events', progressStream(deps, 'R33-F11'), async (c) => {
       const auth = await authenticateRequest(c, 'viewer');
       if (!auth.ok) {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
