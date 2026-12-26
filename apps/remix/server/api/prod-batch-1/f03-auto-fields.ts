@@ -4,6 +4,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { createF03AutoFieldsService } from '../../../../../core/prod-batch-1/f03_auto_fields';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import type { ProdAuthGuard, ProdAuthHeaders, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 const extractAuthHeaders = (c: Context): ProdAuthHeaders => {
   return {
@@ -252,7 +253,7 @@ export const createF03AutoFieldsRoute = (deps: { authGuard: ProdAuthGuard; repos
     );
   });
 
-  featureRouter.get('/:id/events', async (c) => {
+  featureRouter.get('/:id/events', progressStream(deps, 'R33-F03'), async (c) => {
     const auth = await authenticateRequest(c, 'viewer');
     if (!auth.ok) {
       return c.json(
