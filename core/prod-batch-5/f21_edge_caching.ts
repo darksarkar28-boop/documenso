@@ -19,20 +19,25 @@ import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
 export const F21_FEATURE_CODE = 'R33-F21';
 export const F21_EVENT_TYPE = 'com.signet.r33.edge_caching_streaming_latency_optimization.v1';
 
-export const f21CreateSchema = z.object({
-  routePattern: z.string().min(1).max(160),
-  cacheTier: z.enum(['EDGE_CDN', 'REDIS_LRU', 'HYBRID_SINGLEFLIGHT']),
-  ttlSeconds: z.number().int().min(5).max(86400).default(60),
-  baselineP95Ms: z.number().positive(),
-  observedP95Ms: z.number().min(0),
-  coalescedRequests: z.number().int().min(0).default(0),
-  totalRequests: z.number().int().positive().default(1),
-  cacheHits: z.number().int().min(0).default(0),
-});
+export const f21CreateSchema = z
+  .object({
+    routePattern: z.string().min(1).max(160),
+    cacheTier: z.enum(['EDGE_CDN', 'REDIS_LRU', 'HYBRID_SINGLEFLIGHT']),
+    ttlSeconds: z.number().int().min(5).max(86400).default(60),
+    baselineP95Ms: z.number().positive(),
+    observedP95Ms: z.number().min(0),
+    coalescedRequests: z.number().int().min(0).default(0),
+    totalRequests: z.number().int().positive().default(1),
+    cacheHits: z.number().int().min(0).default(0),
+  })
+  .refine(
+    (item) => item.cacheHits <= item.totalRequests && item.coalescedRequests < item.totalRequests,
+    'Inconsistent request counters',
+  );
 
 export const f21UpdateSchema = z.object({
   expectedVersion: z.number().int().positive(),
-  status: z.enum(['OPTIMAL', 'SLA_MISSED', 'WARMING', 'PURGED']),
+  status: z.enum(['SLA_MISSED', 'WARMING', 'PURGED']),
   note: z.string().max(512).optional(),
 });
 
@@ -59,7 +64,7 @@ export type F21PayloadState = {
   cacheHitRatePct: number;
   singleflightSavingsPct: number;
   slaMet: boolean;
-  benchmarkAttestationHex: string;
+  submissionReceiptHex: string;
   note?: string;
   auditChain: AuditTransition[];
   latestEvent: CloudEventEnvelope<Record<string, unknown>>;
@@ -153,7 +158,7 @@ export const createF21EdgeCachingService = (deps: {
       cacheHits: rawInput.cacheHits,
     });
 
-    const initialStatus = sla.slaMet ? 'OPTIMAL' : 'SLA_MISSED';
+    const initialStatus = sla.slaMet ? 'UNVERIFIED' : 'SLA_MISSED';
 
     const requestHash = computePayloadHash({
       routePattern: rawInput.routePattern,
@@ -166,7 +171,7 @@ export const createF21EdgeCachingService = (deps: {
       cacheHits: rawInput.cacheHits,
     });
 
-    const benchmarkAttestationHex = hmacSha256Hex(
+    const submissionReceiptHex = hmacSha256Hex(
       `${principal.tenantId}:${rawInput.routePattern}:${rawInput.cacheTier}:${sla.latencyReductionPct}:${requestHash}`,
       deps.getSigningSecret(),
     );
@@ -193,7 +198,7 @@ export const createF21EdgeCachingService = (deps: {
         cacheHitRatePct: sla.cacheHitRatePct,
         singleflightSavingsPct: sla.singleflightSavingsPct,
         slaMet: sla.slaMet,
-        benchmarkAttestationHex,
+        submissionReceiptHex,
         auditChecksum: latestAuditChecksum,
       },
     });
@@ -211,7 +216,7 @@ export const createF21EdgeCachingService = (deps: {
       cacheHitRatePct: sla.cacheHitRatePct,
       singleflightSavingsPct: sla.singleflightSavingsPct,
       slaMet: sla.slaMet,
-      benchmarkAttestationHex,
+      submissionReceiptHex,
       auditChain,
       latestEvent: event,
     };
@@ -265,12 +270,16 @@ export const createF21EdgeCachingService = (deps: {
     }
   };
 
+  const read = singleflight<FeatureStateRow | null>();
+
   const getBenchmarkRun = async (
     principal: ProdPrincipal,
     id: string,
   ): Promise<F21ServiceResult<{ record: FeatureStateRow; auditValid: boolean }>> => {
     const startMark = performance.now();
-    const record = await deps.repository.findByIdForTenant(principal.tenantId, id);
+    const record = await read(JSON.stringify([principal.tenantId, id]), () =>
+      deps.repository.findByIdForTenant(principal.tenantId, id),
+    );
 
     if (!record) {
       return {
@@ -473,5 +482,20 @@ export const createF21EdgeCachingService = (deps: {
     updateBenchmarkRun,
     deleteBenchmarkRun,
     formatSseForBenchmarkRun,
+  };
+};
+
+export const singleflight = <T>() => {
+  const pending = new Map<string, Promise<T>>();
+  return (key: string, load: () => Promise<T>) => {
+    const current = pending.get(key);
+    if (current) {
+      return current;
+    }
+    const request = Promise.resolve()
+      .then(load)
+      .finally(() => pending.delete(key));
+    pending.set(key, request);
+    return request;
   };
 };

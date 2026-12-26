@@ -1,10 +1,10 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
-
 import {
   type Batch5PrismaClientLike,
   createBatch5PrismaRepositories,
 } from '../../../../../core/prod-batch-5/prisma_repositories';
+import { tenantFeatureGuard } from '../../../../../core/prod-foundation/feature-access';
 import type { ProdAuthGuard } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { createLiveDocumensoAuthGuard, resolveValidatedSigningSecret } from '../prod-auth-guard';
 import { createF21EdgeCachingRoute } from './f21-edge-caching';
@@ -30,7 +30,7 @@ export const createIsolatedF21App = (deps: {
 };
 
 export const createLiveF21Route = (envSource: Record<string, string | undefined> = process.env): Hono => {
-  const authGuard = createLiveDocumensoAuthGuard(envSource);
+  const authGuard = tenantFeatureGuard(createLiveDocumensoAuthGuard(envSource), 'R33-F21', envSource);
   const prismaClient = prisma as unknown as Batch5PrismaClientLike;
 
   return createIsolatedF21App({
