@@ -1,7 +1,13 @@
 import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { createF04EmbeddedSdkService } from '../../../../../core/prod-batch-1/f04_embedded_sdk';
+import { z } from 'zod';
+import {
+  createF04EmbeddedSdkService,
+  embeddedPublicKey,
+  verifyEmbeddedSessionToken,
+} from '../../../../../core/prod-batch-1/f04_embedded_sdk';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
+import { sha256Hex } from '../../../../../core/prod-batch-1/shared_primitives';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
 
 const DEDICATED_PATH = '/documenso/embedded-sdk';
@@ -36,6 +42,44 @@ export const createF04EmbeddedSdkRoute = (deps: {
   });
 
   const featureRouter = new Hono();
+
+  featureRouter.get('/.well-known/jwks.json', (c) => {
+    const key = embeddedPublicKey(deps.getSigningSecret);
+    return key ? c.json({ keys: [key] }) : c.json({ error: 'KEY_UNAVAILABLE' }, 503);
+  });
+
+  featureRouter.post('/:id/verify', async (c) => {
+    applyNoStoreHeaders(c);
+    const auth = await authenticateRequest(c, deps.authGuard, 'manager');
+    if (!auth.ok) {
+      return c.json({ error: auth.code }, auth.status);
+    }
+    const input = z
+      .object({
+        token: z.string().min(1).max(16384),
+        origin: z.string().url().max(2048),
+      })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) {
+      return c.json({ error: 'INVALID_REQUEST' }, 400);
+    }
+    const { token, origin } = input.data;
+    const result = verifyEmbeddedSessionToken({
+      token,
+      expectedTenantId: auth.principal.tenantId,
+      expectedOrigin: origin,
+      getSigningSecret: deps.getSigningSecret,
+    });
+    if (!result.ok) {
+      return c.json({ error: result.code }, 403);
+    }
+    const row = await deps.repository.findByIdForTenant(auth.principal.tenantId, c.req.param('id'));
+    const payload = row?.payload_json as { tokenDigest?: string } | undefined;
+    if (!row || row.status !== result.claims.sessionStatus || payload?.tokenDigest !== sha256Hex(token)) {
+      return c.json({ error: 'SESSION_INACTIVE' }, 403);
+    }
+    return c.json({ scope: result.claims.scope, documentId: result.claims.documentId, expiresAt: result.claims.exp });
+  });
 
   featureRouter.post('/', async (c) => {
     const auth = await authenticateRequest(c, deps.authGuard, 'member');

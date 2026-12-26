@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
+import { prisma } from '@documenso/prisma';
+import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
-
 import { createF04EmbeddedSdkRoute } from '../../../apps/remix/server/api/prod-batch-1/f04-embedded-sdk';
 import { createProdAuthGuard, hashApiTokenSha512 } from '../../prod-foundation/prod_auth_guard';
+import { postgresTenantPolicy, protectProductionMutations } from '../../prod-foundation/tenant-policy';
 import { createBatch1PrismaRepositories } from '../prisma_repositories';
 import { createTestBatch1PrismaClient } from './prisma_test_harness';
 
@@ -10,6 +13,7 @@ const TENANT_A_API_KEY = 'api_tenant_a_f04_isolated_123456';
 const TENANT_B_API_KEY = 'api_tenant_b_f04_isolated_654321';
 
 const createTestAuthGuard = () => {
+  const tenantId = randomUUID();
   const tokenMap = new Map([
     [
       hashApiTokenSha512(TENANT_A_API_KEY),
@@ -21,9 +25,9 @@ const createTestAuthGuard = () => {
         userId: 10,
         team: {
           id: 101,
-          organisationId: 'org_tenant_a',
+          organisationId: tenantId,
           organisation: {
-            id: 'org_tenant_a',
+            id: tenantId,
             owner: { id: 10, email: 'owner-a@example.com', disabled: false },
           },
         },
@@ -61,11 +65,16 @@ const createTestAuthGuard = () => {
 const createIsolatedRouteApp = () => {
   const { prismaClient } = createTestBatch1PrismaClient();
   const repositories = createBatch1PrismaRepositories(prismaClient);
-  return createF04EmbeddedSdkRoute({
-    authGuard: createTestAuthGuard(),
+  const authGuard = createTestAuthGuard();
+  const route = createF04EmbeddedSdkRoute({
+    authGuard,
     repository: repositories.f04,
     getSigningSecret: () => TEST_SECRET,
   });
+  const app = new Hono();
+  app.use('/documenso/*', protectProductionMutations(authGuard, postgresTenantPolicy(prisma)));
+  app.route('/', route);
+  return app;
 };
 
 describe('R33-F04 isolated branch verification', () => {

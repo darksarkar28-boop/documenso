@@ -1,12 +1,12 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
-
 import {
   type Batch1PrismaClientLike,
   createBatch1PrismaRepositories,
 } from '../../../../../core/prod-batch-1/prisma_repositories';
+import { tenantFeatureGuard } from '../../../../../core/prod-foundation/feature-access';
 import type { ProdAuthGuard } from '../../../../../core/prod-foundation/prod_auth_guard';
-import { createLiveDocumensoAuthGuard, resolveValidatedSigningSecret } from '../prod-auth-guard';
+import { createLiveDocumensoAuthGuard } from '../prod-auth-guard';
 import { createF04EmbeddedSdkRoute } from './f04-embedded-sdk';
 
 export const createIsolatedF04App = (deps: {
@@ -30,12 +30,12 @@ export const createIsolatedF04App = (deps: {
 };
 
 export const createLiveF04Route = (envSource: Record<string, string | undefined> = process.env): Hono => {
-  const authGuard = createLiveDocumensoAuthGuard(envSource);
+  const authGuard = tenantFeatureGuard(createLiveDocumensoAuthGuard(envSource), 'R33-F04', envSource);
   const prismaClient = prisma as unknown as Batch1PrismaClientLike;
 
   return createIsolatedF04App({
     authGuard,
     prismaClient,
-    getSigningSecret: () => resolveValidatedSigningSecret(envSource),
+    getSigningSecret: () => envSource.DOCUMENSO_EMBED_SIGNING_KEY ?? '',
   });
 };

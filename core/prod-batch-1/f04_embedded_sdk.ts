@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomUUID, sign, verify } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
@@ -13,21 +13,18 @@ import {
   createTenantResilienceController,
   formatCloudEventSse,
   GENESIS_CHECKSUM,
-  hmacSha256Hex,
   measureServerLatencyMs,
-  verifyHmacSha256Hex,
+  sha256Hex,
 } from './shared_primitives';
 
 export const F04_FEATURE_CODE = 'R33-F04';
 export const F04_EVENT_TYPE = 'com.signet.r33.embedded_white_label_signing_sdk.v1';
 export const F04_EVENT_SOURCE = '/documenso/embedded-white-label-signing-sdk';
-export const F04_TOKEN_PREFIX = 'f04';
 export const F04_TOKEN_VERSION = 'r33_f04_v1';
 export const F04_COMPLIANCE_LATENCY_BUDGET_MS = 35;
 
 const HEX_COLOR_REGEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const FIELD_KEY_REGEX = /^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/;
-const MIN_SECRET_LENGTH = 16;
 
 export type F04SessionStatus = 'PENDING' | 'ACTIVE' | 'COMPLETED' | 'REVOKED' | 'EXPIRED';
 export type F04SessionScope = 'SIGN_ONLY' | 'VIEW_AND_SIGN' | 'COMPLETED_ONLY';
@@ -176,8 +173,7 @@ type F04StoredPayload = {
   metadata: Record<string, unknown>;
   complianceScore: number;
   calibrationApplied: boolean;
-  embeddedToken: string;
-  tokenClaims: EmbeddedSessionTokenClaims;
+  tokenDigest: string;
   auditChain: AuditTransition[];
 };
 
@@ -431,14 +427,28 @@ export const validateEmbeddedSdkConfig = (input: EmbeddedSdkConfigInput): Embedd
   };
 };
 
-const resolveValidatedSecret = (getSigningSecret: () => string): string | null => {
-  const secret = getSigningSecret();
-  if (!secret || secret.trim().length < MIN_SECRET_LENGTH) {
+const signingKey = (readPem: () => string) => {
+  try {
+    const key = createPrivateKey(readPem());
+    return key.asymmetricKeyType === 'ed25519' ? key : null;
+  } catch {
     return null;
   }
-
-  return secret;
 };
+
+export const embeddedPublicKey = (readPem: () => string) => {
+  const key = signingKey(readPem);
+  if (!key) {
+    return null;
+  }
+  const { kty, crv, x } = createPublicKey(key).export({ format: 'jwk' });
+  if (!x) {
+    return null;
+  }
+  return { kty, crv, x, use: 'sig', alg: 'EdDSA', kid: sha256Hex(x).slice(0, 32) };
+};
+
+const jwtHeader = (kid: string) => Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'JWT', kid })).toString('base64url');
 
 export const issueEmbeddedSessionToken = (params: {
   sessionId: string;
@@ -452,12 +462,13 @@ export const issueEmbeddedSessionToken = (params: {
   getSigningSecret: () => string;
   nowMs?: number;
 }): IssueEmbeddedSessionTokenResult => {
-  const secret = resolveValidatedSecret(params.getSigningSecret);
-  if (!secret) {
+  const key = signingKey(params.getSigningSecret);
+  const jwk = key && embeddedPublicKey(params.getSigningSecret);
+  if (!key || !jwk) {
     return {
       ok: false,
       code: 'MISCONFIGURED_SECRET',
-      message: 'Signing secret is missing or shorter than 16 characters',
+      message: 'Configure a dedicated Ed25519 private key for embedded signing',
     };
   }
 
@@ -489,11 +500,12 @@ export const issueEmbeddedSessionToken = (params: {
   };
 
   const encodedPayload = Buffer.from(canonicalJson(claims), 'utf8').toString('base64url');
-  const signatureHex = hmacSha256Hex(encodedPayload, secret);
+  const encoded = `${jwtHeader(jwk.kid)}.${encodedPayload}`;
+  const signature = sign(null, Buffer.from(encoded), key).toString('base64url');
 
   return {
     ok: true,
-    token: `${F04_TOKEN_PREFIX}.${encodedPayload}.${signatureHex}`,
+    token: `${encoded}.${signature}`,
     claims,
   };
 };
@@ -507,17 +519,18 @@ export const verifyEmbeddedSessionToken = (params: {
   requiredScope?: F04SessionScope;
   nowMs?: number;
 }): VerifyEmbeddedSessionTokenResult => {
-  const secret = resolveValidatedSecret(params.getSigningSecret);
-  if (!secret) {
+  const key = signingKey(params.getSigningSecret);
+  const jwk = key && embeddedPublicKey(params.getSigningSecret);
+  if (!key || !jwk) {
     return {
       ok: false,
       code: 'MISCONFIGURED_SECRET',
-      message: 'Signing secret is missing or shorter than 16 characters',
+      message: 'Configure a dedicated Ed25519 private key for embedded signing',
     };
   }
 
   const parts = params.token.split('.');
-  if (parts.length !== 3 || parts[0] !== F04_TOKEN_PREFIX) {
+  if (parts.length !== 3 || parts[0] !== jwtHeader(jwk.kid)) {
     return {
       ok: false,
       code: 'MALFORMED_TOKEN',
@@ -526,8 +539,8 @@ export const verifyEmbeddedSessionToken = (params: {
   }
 
   const encodedPayload = parts[1];
-  const providedHex = parts[2];
-  if (!encodedPayload || !providedHex) {
+  const signature = Buffer.from(parts[2], 'base64url');
+  if (!encodedPayload || signature.length !== 64 || signature.toString('base64url') !== parts[2]) {
     return {
       ok: false,
       code: 'MALFORMED_TOKEN',
@@ -535,7 +548,7 @@ export const verifyEmbeddedSessionToken = (params: {
     };
   }
 
-  const signatureValid = verifyHmacSha256Hex(encodedPayload, secret, providedHex);
+  const signatureValid = verify(null, Buffer.from(`${parts[0]}.${encodedPayload}`), createPublicKey(key), signature);
   if (!signatureValid) {
     return {
       ok: false,
@@ -657,6 +670,14 @@ const extractStoredPayload = (row: FeatureStateRow): Partial<F04StoredPayload> =
   }
 
   return {};
+};
+
+const publicRecord = (record: FeatureStateRow) => {
+  const payload = { ...extractStoredPayload(record) } as Record<string, unknown>;
+  delete payload.embeddedToken;
+  delete payload.tokenClaims;
+  delete payload.tokenDigest;
+  return { ...record, payload_json: payload };
 };
 
 const buildSessionCloudEvent = (params: {
@@ -828,8 +849,7 @@ export const createF04EmbeddedSdkService = (deps: {
       metadata: input.metadata,
       complianceScore: configValidation.complianceScore,
       calibrationApplied: configValidation.calibrationApplied,
-      embeddedToken: tokenResult.token,
-      tokenClaims: tokenResult.claims,
+      tokenDigest: sha256Hex(tokenResult.token),
       auditChain,
     };
 
@@ -870,8 +890,8 @@ export const createF04EmbeddedSdkService = (deps: {
         ok: true as const,
         status: persisted.outcome === 'CREATED' ? (201 as const) : (200 as const),
         outcome: persisted.outcome,
-        record: persisted.record,
-        embeddedToken: stored.embeddedToken ?? tokenResult.token,
+        record: publicRecord(persisted.record),
+        ...(persisted.outcome === 'CREATED' ? { embeddedToken: tokenResult.token } : {}),
         cspFrameAncestors: stored.cspFrameAncestors ?? configValidation.cspFrameAncestors,
         complianceScore: stored.complianceScore ?? configValidation.complianceScore,
         event,
@@ -912,7 +932,7 @@ export const createF04EmbeddedSdkService = (deps: {
     return {
       ok: true as const,
       status: 200 as const,
-      record,
+      record: publicRecord(record),
       event,
       sseFrame,
       latencyMs: measureServerLatencyMs(startMark),
@@ -926,7 +946,7 @@ export const createF04EmbeddedSdkService = (deps: {
     return {
       ok: true as const,
       status: 200 as const,
-      items,
+      items: items.map(publicRecord),
       count: items.length,
       latencyMs: measureServerLatencyMs(startMark),
     };
@@ -1020,8 +1040,7 @@ export const createF04EmbeddedSdkService = (deps: {
     const nextMetadata = input.metadata ?? prevPayload.metadata ?? {};
     const shouldReissueToken = nextStatus === 'ACTIVE' || nextStatus === 'COMPLETED';
 
-    let embeddedToken = prevPayload.embeddedToken ?? '';
-    let tokenClaims = prevPayload.tokenClaims;
+    let embeddedToken: string | undefined;
     let tokenReissued = false;
 
     if (shouldReissueToken) {
@@ -1048,7 +1067,7 @@ export const createF04EmbeddedSdkService = (deps: {
       }
 
       embeddedToken = reissued.token;
-      tokenClaims = reissued.claims;
+
       tokenReissued = true;
     }
 
@@ -1089,8 +1108,7 @@ export const createF04EmbeddedSdkService = (deps: {
       metadata: nextMetadata,
       complianceScore: configValidation.complianceScore,
       calibrationApplied: configValidation.calibrationApplied,
-      embeddedToken,
-      tokenClaims,
+      tokenDigest: embeddedToken ? sha256Hex(embeddedToken) : null,
       auditChain: extendedAuditChain,
     };
 
@@ -1135,7 +1153,7 @@ export const createF04EmbeddedSdkService = (deps: {
       return {
         ok: true as const,
         status: 200 as const,
-        record: updated.record,
+        record: publicRecord(updated.record),
         tokenReissued,
         embeddedToken,
         cspFrameAncestors: configValidation.cspFrameAncestors,

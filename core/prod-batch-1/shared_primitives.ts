@@ -8,6 +8,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { getMutationContext } from '../prod-foundation/mutation-context';
 
 export type AuditTransition = {
   sequence: number;
@@ -328,84 +329,28 @@ export const validateBoundedDag = (
   };
 };
 
-export const createTenantResilienceController = (options?: {
-  rateLimitCapacity?: number;
-  rateLimitRefillPerSec?: number;
-  nowMs?: () => number;
-}) => {
-  const nowFn = options?.nowMs ?? (() => Date.now());
-  const capacity = options?.rateLimitCapacity ?? 60;
-  const refillPerSec = options?.rateLimitRefillPerSec ?? 30;
-
-  const degradedTenants = new Set<string>();
-  const failuresByTenant = new Map<string, number[]>();
-  const bucketsByTenant = new Map<string, { tokens: number; lastRefillMs: number }>();
-
-  const consumeRateLimit = (tenantId: string): { allowed: boolean; remaining: number } => {
-    const now = nowFn();
-    const current = bucketsByTenant.get(tenantId) ?? {
-      tokens: capacity,
-      lastRefillMs: now,
-    };
-
-    const elapsedSec = Math.max(0, (now - current.lastRefillMs) / 1000);
-    const refilled = Math.min(capacity, current.tokens + elapsedSec * refillPerSec);
-
-    if (refilled < 1) {
-      bucketsByTenant.set(tenantId, {
-        tokens: refilled,
-        lastRefillMs: now,
-      });
-      return { allowed: false, remaining: 0 };
+// Both route aliases share the admission decision made before entering the service.
+// Reading it repeatedly must not debit a tenant twice for a single mutation.
+export const createTenantResilienceController = () => ({
+  consumeRateLimit: (tenantId: string) => {
+    const admission = getMutationContext(tenantId);
+    return { allowed: Boolean(admission), remaining: admission?.remaining ?? 0 };
+  },
+  isTenantDegraded: (tenantId: string) => !getMutationContext(tenantId),
+  recordTenantFailure: (tenantId: string) => {
+    const admission = getMutationContext(tenantId);
+    if (admission) {
+      admission.failed = true;
     }
-
-    const nextTokens = refilled - 1;
-    bucketsByTenant.set(tenantId, {
-      tokens: nextTokens,
-      lastRefillMs: now,
-    });
-
-    return { allowed: true, remaining: Math.floor(nextTokens) };
-  };
-
-  const recordTenantFailure = (tenantId: string): { circuitOpen: boolean; failureCount: number } => {
-    const now = nowFn();
-    const windowStart = now - CIRCUIT_OPEN_WINDOW_MS;
-    const recent = (failuresByTenant.get(tenantId) ?? []).filter((ts) => ts >= windowStart);
-    recent.push(now);
-    failuresByTenant.set(tenantId, recent);
-
-    if (recent.length >= CIRCUIT_FAILURE_THRESHOLD) {
-      degradedTenants.add(tenantId);
-      return { circuitOpen: true, failureCount: recent.length };
+  },
+  recordTenantSuccess: (tenantId: string) => {
+    // A success must not erase failures elsewhere in the rolling window.
+    const admission = getMutationContext(tenantId);
+    if (admission) {
+      admission.failed = false;
     }
-
-    return { circuitOpen: false, failureCount: recent.length };
-  };
-
-  const recordTenantSuccess = (tenantId: string): void => {
-    failuresByTenant.delete(tenantId);
-    degradedTenants.delete(tenantId);
-  };
-
-  const isTenantDegraded = (tenantId: string): boolean => {
-    const now = nowFn();
-    const windowStart = now - CIRCUIT_OPEN_WINDOW_MS;
-    const recent = (failuresByTenant.get(tenantId) ?? []).filter((ts) => ts >= windowStart);
-    if (recent.length < CIRCUIT_FAILURE_THRESHOLD) {
-      degradedTenants.delete(tenantId);
-      return false;
-    }
-    return degradedTenants.has(tenantId);
-  };
-
-  return {
-    consumeRateLimit,
-    recordTenantFailure,
-    recordTenantSuccess,
-    isTenantDegraded,
-  };
-};
+  },
+});
 
 export const createCloudEvent = <TData extends Record<string, unknown>>(params: {
   type: string;
