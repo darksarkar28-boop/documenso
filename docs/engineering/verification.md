@@ -121,3 +121,11 @@ Master tracking issues (`#1` and `#2`) coordinate multi-PR delivery waves and mu
 Every PR must include concrete, reproducible proof in `## Before-Fix / Negative-Case Proof`:
 1. **Before-Fix Proof** (for bug fixes and hardening PRs): The exact failing command, test output, or reproduction payload observed before the patch.
 2. **Negative-Case Proof** (for all PRs): Exact test cases and commands demonstrating that unauthorized callers, cross-tenant requests, spoofed identity/role headers, malformed inputs, and invariant violations fail safely with the expected status/error code.
+
+## Collection validation and dependency checks
+
+Run `npm ci` with lifecycle scripts enabled. The root postinstall must apply both patches or installation fails. The Docker build and runtime stages copy the patches before installing dependencies. Run `npx vitest run --config core/prod-foundation/vitest.config.ts validation-limits.test.ts` after changing validation dependencies.
+
+The application still uses Zod 3.25.76. The local patch rejects oversized bounded arrays before element validation, rejects oversized v3 sets, and checks the error count between batches of up to 64 elements in asynchronous array validation. Synchronous validation checks between elements. A single element can emit multiple issues. Keep request size limits in place. The regression tests exercise CommonJS and ESM, including the embedded v4 array parser. Installations with scripts disabled lack this protection.
+
+Run `npm audit --audit-level=high` and repeat with `--omit=dev`. The version scanner continues to flag Zod, Inngest and the Plain SDK for GHSA-mrhx-c7xc-m3w5. Track the migration of all consumers to a supported patched release. Remove the backport only after verifying both module formats and the service contracts. The CLI installer requires the updated tar extraction API in inngest-cli 1.58.1 or newer.
