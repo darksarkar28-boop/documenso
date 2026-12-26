@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   createF09RebacIsolationService,
@@ -9,6 +8,7 @@ import {
   f09UpdateSchema,
 } from '../../../../../core/prod-batch-2/f09_rebac_isolation';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 export const F09_DEDICATED_BASE_PATH = '/documenso/rebac-isolation';
 export const F09_ROADMAP_ALIAS_PATH = '/documenso/r22-authzed-rebac-tenant-isolation';
@@ -157,7 +157,7 @@ export const createF09RebacIsolationRoute = (deps: {
       );
     });
 
-    sub.get('/:id/events', async (c) => {
+    sub.get('/:id/events', progressStream(deps, 'R33-F09'), async (c) => {
       const auth = await authenticateRequest(c, 'viewer');
       if (!auth.ok) {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
