@@ -115,6 +115,77 @@ export const verifyStudioFeature = (
       expect(entries).toHaveLength(1);
       expect(entries[0]).toMatchObject({ idempotency_key: key, resource_id: id, actor_id: '37' });
     });
+    it('streams committed changes, resumes across aliases and rejects stale access', async () => {
+      const create = await app.request(apiPath, {
+        method: 'POST',
+        headers: { ...headers, 'idempotency-key': randomUUID() },
+        body,
+      });
+      expect(create.status).toBe(201);
+      const {
+        record: { id },
+      } = await create.json();
+      const endpoint = (path: string) => `${path}/${id}/events`;
+      const subscribe = (cursor: string, auth = headers, path = apiPath) =>
+        app.request(endpoint(path), {
+          headers: { ...auth, accept: 'text/event-stream', 'last-event-id': cursor },
+        });
+      expect((await subscribe('0', access(other))).status).toBe(404);
+      expect((await subscribe('0', access(tenant, 'admin', -10))).status).toBe(401);
+      expect((await subscribe('-1')).status).toBe(400);
+      expect((await subscribe('2')).status).toBe(409);
+      const stream = await subscribe('0');
+      expect(stream.status).toBe(200);
+      expect(stream.headers.get('cache-control')).toContain('no-store');
+      const read = async (reader: ReadableStreamDefaultReader<Uint8Array>, version: number) => {
+        const result = await reader.read();
+        const frame = new TextDecoder().decode(result.value);
+        expect(frame).toContain('event: transition\n');
+        expect(frame).toContain(`\nid: ${version}\n`);
+        const data = JSON.parse(frame.split('data: ')[1].split('\n')[0]);
+        expect(data).toEqual({
+          id,
+          feature: featureId,
+          version,
+          status: expect.any(String),
+          auditChecksum: expect.stringMatching(/^[a-f0-9]{64}$/),
+        });
+        return data;
+      };
+      const reader = stream.body?.getReader();
+      if (!reader) {
+        throw new Error('Missing stream');
+      }
+      try {
+        await read(reader, 1);
+        const patch = await app.request(`${aliasPath}/${id}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ ...feature.defaultUpdatePatch, expectedVersion: 1 }),
+        });
+        expect(patch.status).toBe(200);
+        const second = await read(reader, 2);
+        const resumed = (await subscribe('1', headers, aliasPath)).body?.getReader();
+        if (!resumed) {
+          throw new Error('Missing resumed stream');
+        }
+        try {
+          expect(await read(resumed, 2)).toEqual(second);
+        } finally {
+          await resumed.cancel();
+        }
+        const removed = await app.request(`${apiPath}/${id}`, {
+          method: 'DELETE',
+          headers: { ...headers, 'if-match': '"2"' },
+        });
+        expect(removed.status).toBe(200);
+        expect((await reader.read()).done).toBe(true);
+        expect((await subscribe('2')).status).toBe(404);
+      } finally {
+        await reader.cancel();
+      }
+    }, 15000);
+
     it('propagates quota and circuit errors without sending a second mutation to the service', async () => {
       const policy = postgresTenantPolicy(prisma);
       await policy.admit(other);

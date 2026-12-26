@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   createF21EdgeCachingService,
@@ -9,6 +8,7 @@ import {
   f21UpdateSchema,
 } from '../../../../../core/prod-batch-5/f21_edge_caching';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
+import { progressStream } from '../../../../../core/prod-foundation/progress';
 
 export const F21_DEDICATED_BASE_PATH = '/documenso/edge-caching';
 export const F21_ROADMAP_ALIAS_PATH = '/documenso/edge-caching-streaming-latency-optimization';
@@ -157,7 +157,7 @@ export const createF21EdgeCachingRoute = (deps: {
       );
     });
 
-    sub.get('/:id/events', async (c) => {
+    sub.get('/:id/events', progressStream(deps, 'R33-F21'), async (c) => {
       const auth = await authenticateRequest(c, 'viewer');
       if (!auth.ok) {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
