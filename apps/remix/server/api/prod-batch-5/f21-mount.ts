@@ -1,5 +1,6 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
+import { type BenchmarkCache, connectBenchmarkCache } from '../../../../../core/prod-batch-5/f21_cache';
 import {
   type Batch5PrismaClientLike,
   createBatch5PrismaRepositories,
@@ -12,6 +13,7 @@ import { createF21EdgeCachingRoute } from './f21-edge-caching';
 export const createIsolatedF21App = (deps: {
   authGuard: ProdAuthGuard;
   prismaClient: Batch5PrismaClientLike;
+  cache?: BenchmarkCache;
   getSigningSecret: () => string;
 }): Hono => {
   const repositories = createBatch5PrismaRepositories(deps.prismaClient);
@@ -22,6 +24,7 @@ export const createIsolatedF21App = (deps: {
     createF21EdgeCachingRoute({
       authGuard: deps.authGuard,
       repository: repositories.f21,
+      cache: deps.cache,
       getSigningSecret: deps.getSigningSecret,
     }),
   );
@@ -36,6 +39,7 @@ export const createLiveF21Route = (envSource: Record<string, string | undefined>
   return createIsolatedF21App({
     authGuard,
     prismaClient,
+    cache: connectBenchmarkCache(envSource),
     getSigningSecret: () => resolveValidatedSigningSecret(envSource),
   });
 };

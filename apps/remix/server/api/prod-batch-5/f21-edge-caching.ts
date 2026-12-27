@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
+import type { BenchmarkCache } from '../../../../../core/prod-batch-5/f21_cache';
 import {
   createF21EdgeCachingService,
   F21_FEATURE_CODE,
@@ -16,10 +17,12 @@ export const F21_ROADMAP_ALIAS_PATH = '/documenso/edge-caching-streaming-latency
 export const createF21EdgeCachingRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
+  cache?: BenchmarkCache;
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF21EdgeCachingService({
     repository: deps.repository,
+    cache: deps.cache,
     getSigningSecret: deps.getSigningSecret,
   });
 

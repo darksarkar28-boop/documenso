@@ -172,14 +172,23 @@ const run = async () => {
         await mutation('POST', definition.apiPath, `Create ${id} Record`, 201);
         await expect(page.getByText('v1', { exact: true })).toBeVisible();
         await page.reload();
+        if (id === 'R33-F21') {
+          await expect(page.getByRole('region', { name: 'Reported latency' })).toContainText('/reports/:id');
+        }
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         await page.getByRole('button', { name: 'Watch progress' }).click();
         const progress = page.getByRole('complementary', { name: 'Live progress' });
         await expect(progress).toContainText('Version 1 ·');
         await page.getByRole('button', { name: 'Update', exact: true }).click();
+        if (id === 'R33-F21') {
+          await page.getByRole('combobox', { name: /Benchmark status/ }).selectOption('PURGED');
+        }
         await mutation('PATCH', definition.aliasPath, 'Apply Patch', 200);
         await expect(page.getByText('v2', { exact: true })).toBeVisible();
         await expect(progress).toContainText('Version 2 ·');
+        if (id === 'R33-F21') {
+          await expect(progress).toContainText('PURGED');
+        }
         await mutation('DELETE', definition.aliasPath, 'Soft Delete', 200);
         await expect(page.getByRole('button', { name: 'Soft Delete' })).toHaveCount(0);
         await expect(progress).toHaveCount(0);

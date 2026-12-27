@@ -1,6 +1,5 @@
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
-
 import type { FeatureStateRepository, FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import {
   type AuditTransition,
@@ -15,6 +14,7 @@ import {
   verifyAuditChain,
 } from '../prod-batch-1/shared_primitives';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
+import type { BenchmarkCache } from './f21_cache';
 
 export const F21_FEATURE_CODE = 'R33-F21';
 export const F21_EVENT_TYPE = 'com.signet.r33.edge_caching_streaming_latency_optimization.v1';
@@ -110,6 +110,7 @@ export const evaluateEdgeLatencySla = (input: {
 
 export const createF21EdgeCachingService = (deps: {
   repository: FeatureStateRepository;
+  cache?: BenchmarkCache;
   getSigningSecret: () => string;
   resilience?: ReturnType<typeof createTenantResilienceController>;
 }) => {
@@ -277,8 +278,9 @@ export const createF21EdgeCachingService = (deps: {
     id: string,
   ): Promise<F21ServiceResult<{ record: FeatureStateRow; auditValid: boolean }>> => {
     const startMark = performance.now();
+    const load = () => deps.repository.findByIdForTenant(principal.tenantId, id);
     const record = await read(JSON.stringify([principal.tenantId, id]), () =>
-      deps.repository.findByIdForTenant(principal.tenantId, id),
+      deps.cache ? deps.cache.read(principal.tenantId, id, load) : load(),
     );
 
     if (!record) {
@@ -398,6 +400,8 @@ export const createF21EdgeCachingService = (deps: {
       };
     }
 
+    read.invalidate(JSON.stringify([principal.tenantId, id]));
+    await deps.cache?.invalidate(principal.tenantId, id);
     return {
       ok: true,
       status: 200,
@@ -429,6 +433,8 @@ export const createF21EdgeCachingService = (deps: {
       };
     }
 
+    read.invalidate(JSON.stringify([principal.tenantId, id]));
+    await deps.cache?.invalidate(principal.tenantId, id);
     return {
       ok: true,
       status: 200,
@@ -487,15 +493,20 @@ export const createF21EdgeCachingService = (deps: {
 
 export const singleflight = <T>() => {
   const pending = new Map<string, Promise<T>>();
-  return (key: string, load: () => Promise<T>) => {
+  const read = (key: string, load: () => Promise<T>) => {
     const current = pending.get(key);
     if (current) {
       return current;
     }
     const request = Promise.resolve()
       .then(load)
-      .finally(() => pending.delete(key));
+      .finally(() => {
+        if (pending.get(key) === request) {
+          pending.delete(key);
+        }
+      });
     pending.set(key, request);
     return request;
   };
+  return Object.assign(read, { invalidate: (key: string) => pending.delete(key) });
 };

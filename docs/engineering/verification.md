@@ -155,3 +155,19 @@ Choose **Watch progress** on one row. The console subscribes to `GET /:id/events
 A transition carries only feature, record ID, version, status and checksum. A malformed cursor returns 400, an unavailable record returns 404 and a cursor ahead of the record or a damaged chain returns 409. Stop and reload after a conflict. Deletion ends the subscription. This feed reads the committed audit chain and does not deliver external webhooks. Load-test concurrent subscriptions against the target database pool before widening rollout.
 
 To roll back, remove the organisation or feature from both configurations and restart the app. Keep the audit chain, usage and tombstones. No schema change or backfill is needed for this routing layer. Document additional secrets, data migrations, recovery steps, pending integration work and evidence on each PR. Keep #1, #2, #11 and #85 open.
+
+## Benchmark reads (R33-F21)
+
+The two benchmark routes coalesce simultaneous reads of a single tenant and record. To add the optional two-level cache, enable F21 for a test tenant and configure `DOCUMENSO_BENCHMARK_REDIS_URL` plus a separate random `DOCUMENSO_BENCHMARK_CACHE_KEY` of at least 32 characters. Use a private Redis service with TLS (`rediss://`). Plaintext connections are limited to loopback. Keep the key separate from the session and signing secrets. Omit both variables and restart to revert to PostgreSQL-only reads with coalescing.
+
+The cache stores at most 128 payloads locally and encrypts Redis values. It bypasses payloads above 64 KiB. The server caps the lifetime at 60 seconds. Each lookup checks the tenant, live record and current version in PostgreSQL. Changes invalidate both caches. Other replicas reject mismatched versions, including after deletion. Redis errors or unreadable entries cause a database read. To rotate, change the dedicated encryption key and restart workers. Allow the previous entries to expire. No database migration is required.
+
+In Studio choose Update, Purge and Apply Patch to invalidate a report. A purged report bypasses caching until a new status is recorded. This action affects benchmark payloads only. It sends no public CDN request. The latency dashboard displays reported data separately from CI measurements.
+
+For the integration test start disposable PostgreSQL and Redis on loopback, with Redis mapped to TCP port 16379. Run the following command after applying migrations.
+
+```sh
+node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-cache.test.ts
+```
+
+The workflow records P95 across 1,600 identical reads per mode after warming the connection pool. Each of 100 pairs alternates the order of 16 concurrent direct PostgreSQL reads and 16 coalesced reads. Compare deployment workloads independently, including cache misses, varying record IDs and authenticated HTTP requests.
