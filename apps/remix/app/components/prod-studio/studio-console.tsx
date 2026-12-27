@@ -1,6 +1,7 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StudioFeature } from './features';
+import { QualitySummary } from './quality-summary';
 import { StudioProgress } from './studio-progress';
 import {
   buildStudioRequestInit,
@@ -371,6 +372,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         </div>
       </div>
 
+      {activeFeature.id === 'R33-F15' && uiState.kind === 'success' && <QualitySummary records={uiState.records} />}
       {feedback !== null && (
         <div
           role="alert"

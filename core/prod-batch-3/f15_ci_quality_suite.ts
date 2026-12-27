@@ -23,7 +23,7 @@ export const F15_EVENT_TYPE = 'com.signet.r33.automated_contract_load_regression
 
 export const f15SchemaFieldSchema = z.object({
   path: z.string().min(1).max(128),
-  method: z.enum(['GET', 'POST', 'PATCH', 'DELETE']),
+  method: z.enum(['GET', 'POST', 'PATCH', 'DELETE', 'PUT', 'OPTIONS', 'HEAD', 'TRACE']),
   responseHash: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
@@ -34,6 +34,15 @@ export const f15IdorProbeSchema = z.object({
   observedStatus: z.number().int().min(100).max(599),
 });
 
+const contracts = z
+  .array(f15SchemaFieldSchema)
+  .min(1)
+  .max(256)
+  .refine(
+    (entries) => new Set(entries.map((entry) => `${entry.method} ${entry.path}`)).size === entries.length,
+    'Each HTTP method and path must be unique.',
+  );
+
 export const f15CreateSchema = z.object({
   evidenceSignature: z
     .string()
@@ -41,8 +50,8 @@ export const f15CreateSchema = z.object({
     .optional(),
   suiteName: z.string().min(1).max(128),
   commitSha: z.string().regex(/^[0-9a-f]{7,40}$/),
-  baselineContracts: z.array(f15SchemaFieldSchema).min(1).max(64),
-  candidateContracts: z.array(f15SchemaFieldSchema).min(1).max(64),
+  baselineContracts: contracts,
+  candidateContracts: contracts,
   idorProbes: z.array(f15IdorProbeSchema).max(64).default([]),
   p95LatencyMs: z.number().nonnegative(),
   slaCeilingMs: z.number().positive().default(120),

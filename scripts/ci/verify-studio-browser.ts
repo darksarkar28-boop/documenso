@@ -172,6 +172,12 @@ const run = async () => {
         await mutation('POST', definition.apiPath, `Create ${id} Record`, 201);
         await expect(page.getByText('v1', { exact: true })).toBeVisible();
         await page.reload();
+        if (id === 'R33-F15') {
+          const summary = page.getByRole('region', { name: 'Quality reports' });
+          await expect(summary).toContainText('Unverified source');
+          await expect(summary).toContainText('1 ms / 120 ms');
+          await expect(summary).toContainText('suite-name-01');
+        }
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         await page.getByRole('button', { name: 'Watch progress' }).click();
         const progress = page.getByRole('complementary', { name: 'Live progress' });
