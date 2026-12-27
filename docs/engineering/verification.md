@@ -155,3 +155,13 @@ Choose **Watch progress** on one row. The console subscribes to `GET /:id/events
 A transition carries only feature, record ID, version, status and checksum. A malformed cursor returns 400, an unavailable record returns 404 and a cursor ahead of the record or a damaged chain returns 409. Stop and reload after a conflict. Deletion ends the subscription. This feed reads the committed audit chain and does not deliver external webhooks. Load-test concurrent subscriptions against the target database pool before widening rollout.
 
 To roll back, remove the organisation or feature from both configurations and restart the app. Keep the audit chain, usage and tombstones. No schema change or backfill is needed for this routing layer. Document additional secrets, data migrations, recovery steps, pending integration work and evidence on each PR. Keep #1, #2, #11 and #85 open.
+
+### Checking a Studio relationship
+
+The stored F09 record is a policy preview. It cannot grant access or change SpiceDB. A server can request a fresh decision at `GET /api/v2/documenso/rebac-isolation/:id/check` or the roadmap alias. The response is scoped to the authenticated user, selected tenant and current policy version. Only an explicit positive response with a provider revision is eligible. A provider failure returns 503 and denies access.
+
+Set `DOCUMENSO_SPICEDB_ORIGIN` to the deployment's HTTPS origin and configure `DOCUMENSO_SPICEDB_TOKEN` separately from the bearer signing key. Only loopback supports plain HTTP. Keep schema and relationship writes in the trusted provisioning service. The `spiceObject` helper maps both the resource and the user into tenant-specific object IDs. Use it for relationship provisioning as well. Each permission query requests full consistency. The check returns the provider's opaque revision in `checkedAt`.
+
+A live check requires an active administrator membership and the user's numeric ID as the subject. Use the owning organisation ID, numeric team ID or primary envelope ID. Documents and templates require the current sender. Vaults, expanded tuples, service accounts and missing network or MFA evidence are denied. Client IP headers and submitted MFA flags do not grant access. Removing the provider configuration disables positive answers without deleting records.
+
+The verification workflow starts an isolated in-memory SpiceDB instance on a random loopback port with a disposable key. It checks both aliases, a different tenant's relationship, actual grant and removal, missing resources, identity mismatch, invalid provider credentials, administrative demotion and untrusted network and MFA headers. Run this fixture only against disposable services. It installs a test schema.

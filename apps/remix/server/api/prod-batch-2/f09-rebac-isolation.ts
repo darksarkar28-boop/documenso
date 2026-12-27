@@ -7,6 +7,7 @@ import {
   f09CreateSchema,
   f09UpdateSchema,
 } from '../../../../../core/prod-batch-2/f09_rebac_isolation';
+import { checkPermission } from '../../../../../core/prod-batch-2/f09_spicedb';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { progressStream } from '../../../../../core/prod-foundation/progress';
 
@@ -17,6 +18,7 @@ export const createF09RebacIsolationRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
   getSigningSecret: () => string;
+  spiceEnv?: Record<string, string | undefined>;
 }): Hono => {
   const service = createF09RebacIsolationService({
     repository: deps.repository,
@@ -155,6 +157,27 @@ export const createF09RebacIsolationRoute = (deps: {
         200 as ContentfulStatusCode,
         auth.headers,
       );
+    });
+
+    sub.get('/:id/check', async (c) => {
+      c.header('Cache-Control', 'private, no-store');
+      const auth = await authenticateRequest(c, 'admin');
+      if (!auth.ok) {
+        return c.json({ allowed: false, reason: auth.code }, auth.status, auth.headers);
+      }
+      const { tenantId } = auth.principal;
+      const row = await deps.repository.findByIdForTenant(tenantId, c.req.param('id'));
+      if (!row) {
+        return c.json({ allowed: false, reason: 'NOT_FOUND' }, 404);
+      }
+      const result = await checkPermission(row, auth.principal, deps.getSigningSecret(), deps.spiceEnv ?? {});
+      if (result.body.allowed) {
+        const latest = await deps.repository.findByIdForTenant(tenantId, row.id);
+        if (!latest || latest.version !== row.version) {
+          return c.json({ allowed: false, reason: 'STALE' }, 409);
+        }
+      }
+      return c.json(result.body, result.status);
     });
 
     sub.get('/:id/events', progressStream(deps, 'R33-F09'), async (c) => {

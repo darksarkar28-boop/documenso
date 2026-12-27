@@ -13,6 +13,7 @@ export const createIsolatedF09App = (deps: {
   authGuard: ProdAuthGuard;
   prismaClient: Batch2PrismaClientLike;
   getSigningSecret: () => string;
+  spiceEnv?: Record<string, string | undefined>;
 }): Hono => {
   const repositories = createBatch2PrismaRepositories(deps.prismaClient);
   const app = new Hono();
@@ -22,6 +23,7 @@ export const createIsolatedF09App = (deps: {
     createF09RebacIsolationRoute({
       authGuard: deps.authGuard,
       repository: repositories.f09,
+      spiceEnv: deps.spiceEnv,
       getSigningSecret: deps.getSigningSecret,
     }),
   );
@@ -36,6 +38,7 @@ export const createLiveF09Route = (envSource: Record<string, string | undefined>
   return createIsolatedF09App({
     authGuard,
     prismaClient,
+    spiceEnv: envSource,
     getSigningSecret: () => resolveValidatedSigningSecret(envSource),
   });
 };

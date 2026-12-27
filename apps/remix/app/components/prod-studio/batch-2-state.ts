@@ -60,7 +60,8 @@ export const BATCH_2_FEATURES: readonly Batch2FeatureMetadata[] = [
   {
     id: 'R33-F09',
     name: 'AuthZed ReBAC Tenant Isolation',
-    summary: 'Fine-grained relationship-based access control policies with SpiceDB/AuthZed tenant isolation checks.',
+    summary:
+      'Stored policies are previews. Use the permission check for an active policy and the current administrator. A missing provider or unverified condition denies access.',
     apiPath: '/api/v2/documenso/rebac-isolation',
     aliasPath: '/api/v2/documenso/r22-authzed-rebac-tenant-isolation',
     defaultCreatePayload: {
@@ -71,7 +72,7 @@ export const BATCH_2_FEATURES: readonly Batch2FeatureMetadata[] = [
       subjectId: 'subject-id-01',
       effect: 'ALLOW',
     },
-    defaultUpdatePatch: { status: 'ENFORCED' },
+    defaultUpdatePatch: { status: 'ACTIVE', reason: 'Policy reviewed' },
   },
   {
     id: 'R33-F10',

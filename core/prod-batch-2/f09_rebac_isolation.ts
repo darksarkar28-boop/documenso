@@ -92,7 +92,7 @@ export const f09CreateSchema = z.object({
 
 export const f09UpdateSchema = z.object({
   expectedVersion: z.number().int().positive(),
-  status: z.enum(['ACTIVE', 'ENFORCED', 'OUTBOX_REPLAYED', 'CIRCUIT_DEGRADED', 'REVOKED']),
+  status: z.enum(['ACTIVE', 'REVOKED']),
   effect: z.enum(['ALLOW', 'DENY']).optional(),
   reason: z.string().max(512).optional(),
 });
@@ -120,6 +120,7 @@ export type F09RebacDecisionResult = {
   allowed: boolean;
   effect: 'ALLOW' | 'DENY';
   reasonCode:
+    | 'PROVIDER_CHECK_REQUIRED'
     | 'ALLOWED'
     | 'EXPLICIT_DENY'
     | 'CROSS_TENANT_DENIED'
@@ -312,7 +313,7 @@ export const evaluateRebacTupleDecision = (input: F09RebacDecisionInput): F09Reb
   };
 };
 
-const computeTupleProofDigest = (
+export const computeTupleProofDigest = (
   params: {
     tenantId: string;
     namespace: string;
@@ -327,6 +328,12 @@ const computeTupleProofDigest = (
   signingSecret: string,
 ): string => {
   return hmacSha256Hex(canonicalJson(params), signingSecret);
+};
+
+// A stored preview cannot authorize an application operation.
+const preview = (input: F09RebacDecisionInput): F09RebacDecisionResult => {
+  const result = evaluateRebacTupleDecision(input);
+  return result.allowed ? { ...result, allowed: false, effect: 'DENY', reasonCode: 'PROVIDER_CHECK_REQUIRED' } : result;
 };
 
 export const createF09RebacIsolationService = (deps: {
@@ -372,7 +379,7 @@ export const createF09RebacIsolationService = (deps: {
     }
 
     const tuples = rawInput.tuples ?? [];
-    const decision = evaluateRebacTupleDecision({
+    const decision = preview({
       tenantId: principal.tenantId,
       namespace: rawInput.namespace,
       objectId: rawInput.objectId,
@@ -573,7 +580,7 @@ export const createF09RebacIsolationService = (deps: {
     const nextEffect = input.effect ?? prevPayload.effect;
     const tuples = Array.isArray(prevPayload.tuples) ? prevPayload.tuples : [];
 
-    const nextDecision = evaluateRebacTupleDecision({
+    const nextDecision = preview({
       tenantId: principal.tenantId,
       namespace: prevPayload.namespace,
       objectId: prevPayload.objectId,
