@@ -1,10 +1,12 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { hmacSha256Hex } from '../prod-batch-1/shared_primitives';
 
+import { reserveSpan, samplingDivisor } from './f11_sampling';
+
 type Environment = Record<string, string | undefined>;
 type Sample = { duration: number; status: number };
 type Window = { recent: Sample[]; exported: number; failed: number; skipped: number; updated: number };
-type Queued = { window: Window; span: Record<string, unknown> };
+type Queued = { important: boolean; window: Window; span: Record<string, unknown> };
 
 const collector = (env: Environment) => {
   if (env.DOCUMENSO_DISABLE_TELEMETRY === 'true' || env.DOCUMENSO_DISABLE_TELEMETRY === '1') {
@@ -105,17 +107,18 @@ export const createObserver = (env: Environment, secret: () => string) => {
       return;
     }
     const breach = status >= 500 || duration >= 1000;
-    if (!breach && status < 400 && randomInt(10) !== 0) {
+    const important = breach || status >= 400;
+    if (!important && randomInt(samplingDivisor(queue.length)) !== 0) {
       window.skipped++;
       return;
     }
-    if (queue.length >= 256) {
-      window.failed++;
+    if (!reserveSpan(queue, { important, window })) {
       return;
     }
     const end = BigInt(now) * 1000000n;
     const start = end - BigInt(Math.round(duration * 1e6));
     queue.push({
+      important,
       window,
       span: {
         traceId: shortId(16),
@@ -133,7 +136,7 @@ export const createObserver = (env: Environment, secret: () => string) => {
         events: breach ? [{ name: 'studio.slo.breach', timeUnixNano: String(end) }] : [],
       },
     });
-    if (!flushing) {
+    if (!flushing && queue.length === 1) {
       queueMicrotask(() => void flush());
     }
   };
