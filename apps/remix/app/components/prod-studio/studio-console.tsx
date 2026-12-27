@@ -1,5 +1,6 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { DeliveryStatus } from './delivery-status';
 import type { StudioFeature } from './features';
 import { StudioProgress } from './studio-progress';
 import {
@@ -58,7 +59,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
   const [uiState, setUiState] = useState<StudioUiState>(() => parseStudioUiState({ isLoading: true }));
   const [mutationBusy, setMutationBusy] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<MutationFeedback | null>(null);
-  const [editingTarget, setEditingTarget] = useState<EditingTarget | null>(null);
+  const [editingTarget, setEditingTarget] = useState<(EditingTarget & { replay?: boolean }) | null>(null);
 
   const activeEndpoint = formatPath(useAliasPath ? activeFeature.aliasPath : activeFeature.apiPath);
 
@@ -155,12 +156,21 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
 
   const handleStartEdit = (record: StudioRecord) => {
     setEditingTarget({
+      replay: activeFeature.id === 'R33-F13' && record.status === 'DEAD_LETTERED',
       id: record.id,
       expectedVersion: record.version,
-      patchText: JSON.stringify(activeFeature.defaultUpdatePatch, null, 2),
+      patchText: JSON.stringify(
+        activeFeature.id === 'R33-F13' && record.status === 'DEAD_LETTERED'
+          ? { status: 'ENQUEUED', note: '' }
+          : activeFeature.defaultUpdatePatch,
+        null,
+        2,
+      ),
     });
     setFeedback(null);
   };
+
+  const replaying = editingTarget?.replay;
 
   const handleSubmitUpdate = async () => {
     if (editingTarget === null) {
@@ -433,18 +443,36 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
             </span>
           </div>
 
-          <textarea
-            aria-label="Update JSON patch"
-            rows={5}
-            value={editingTarget.patchText}
-            onChange={(event) =>
-              setEditingTarget({
-                ...editingTarget,
-                patchText: event.target.value,
-              })
-            }
-            className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
-          />
+          {replaying ? (
+            <label className="block">
+              Reason for replay
+              <textarea
+                className="block w-full rounded border p-2"
+                required
+                maxLength={512}
+                value={JSON.parse(editingTarget.patchText).note}
+                onChange={(e) =>
+                  setEditingTarget({
+                    ...editingTarget,
+                    patchText: JSON.stringify({ status: 'ENQUEUED', note: e.target.value }),
+                  })
+                }
+              />
+            </label>
+          ) : (
+            <textarea
+              aria-label="Update JSON patch"
+              rows={5}
+              value={editingTarget.patchText}
+              onChange={(event) =>
+                setEditingTarget({
+                  ...editingTarget,
+                  patchText: event.target.value,
+                })
+              }
+              className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
+            />
+          )}
 
           <div className="mt-3 flex justify-end gap-2">
             <button
@@ -458,10 +486,10 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
             <button
               type="button"
               onClick={() => void handleSubmitUpdate()}
-              disabled={mutationBusy}
+              disabled={mutationBusy || Boolean(replaying && !JSON.parse(editingTarget.patchText).note.trim())}
               className={PRIMARY_BUTTON_CLASS}
             >
-              {mutationBusy ? 'Updating...' : 'Apply Patch'}
+              {mutationBusy ? 'Updating...' : replaying ? 'Replay event' : 'Apply Patch'}
             </button>
           </div>
         </div>
@@ -544,6 +572,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
                       <span className="inline-flex rounded-full bg-muted px-2 py-0.5 font-medium text-foreground text-xs">
                         {record.status}
                       </span>
+                      {activeFeature.id === 'R33-F13' && <DeliveryStatus record={record} />}
                     </td>
                     <td className="px-3 py-2 font-mono text-muted-foreground text-xs" title={record.auditChecksum}>
                       {truncateChecksum(record.auditChecksum)}
@@ -564,7 +593,9 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
                           disabled={mutationBusy}
                           className={ROW_UPDATE_BUTTON_CLASS}
                         >
-                          Update
+                          {activeFeature.id === 'R33-F13' && record.status === 'DEAD_LETTERED'
+                            ? 'Review replay'
+                            : 'Update'}
                         </button>
                         <button
                           type="button"

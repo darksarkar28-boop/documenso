@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
+import type { F13PayloadState } from '../../../../../core/prod-batch-3/f13_cloudevents_bridge';
 import {
   createF13CloudEventsBridgeService,
   f13CreateSchema,
@@ -125,7 +126,20 @@ export const createF13CloudEventsBridgeRoute = (deps: {
       return c.json(
         {
           feature: 'R33-F13',
-          items: result.data.items,
+          items: result.data.items.map((row) => {
+            const payload = row.payload_json as F13PayloadState;
+            return {
+              ...row,
+              payload: {
+                queued: Boolean(payload.delivery),
+                attemptCount: payload.attemptCount,
+                maxAttempts: payload.maxAttempts,
+                replayCount: payload.replayCount ?? 0,
+                lastHttpStatus: payload.lastHttpStatus,
+                nextAttemptAt: payload.nextAttemptAt,
+              },
+            };
+          }),
           latencyMs: result.latencyMs,
         },
         200 as ContentfulStatusCode,

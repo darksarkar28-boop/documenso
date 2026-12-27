@@ -171,6 +171,11 @@ const run = async () => {
         };
         await mutation('POST', definition.apiPath, `Create ${id} Record`, 201);
         await expect(page.getByText('v1', { exact: true })).toBeVisible();
+        if (id === 'R33-F13') {
+          await expect(page.getByRole('group', { name: 'Delivery details' })).toContainText(
+            'Local only · 0/5 attempts · 0 replays',
+          );
+        }
         await page.reload();
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         await page.getByRole('button', { name: 'Watch progress' }).click();

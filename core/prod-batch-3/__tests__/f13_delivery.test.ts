@@ -176,6 +176,12 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
       await prisma.$executeRaw`UPDATE documenso_cloudevents_outbox_f13 SET payload_json=jsonb_set(payload_json,'{nextAttemptAt}','0') WHERE tenant_id=${tenantId} AND id=${record.id}`;
       expect(await poll()).toBe('DEAD_LETTERED');
       expect(await poll()).toBe('IDLE');
+      const status = await (await app.request(path, { headers })).json();
+      expect(status.items[0]).toMatchObject({
+        status: 'DEAD_LETTERED',
+        payload: { queued: true, attemptCount: 2, replayCount: 0 },
+      });
+      expect((await patch({ status: 'ENQUEUED', expectedVersion: 5, note: ' ' })).status).toBe(400);
       expect((await patch({ status: 'ENQUEUED', expectedVersion: 5, note: 'Receiver recovered' })).status).toBe(200);
       expect(await poll()).toBe('ACKNOWLEDGED');
       expect(await get()).toMatchObject({
