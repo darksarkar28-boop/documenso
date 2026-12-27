@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
+import { createObserver } from '../../../../../core/prod-batch-3/f11_observer';
 import {
   createF11TelemetrySloService,
   F11_FEATURE_CODE,
@@ -17,6 +18,7 @@ export const F11_ROADMAP_ALIAS_PATH = '/documenso/r07-telemetry-error-usage-mete
 
 export const createF11TelemetrySloRoute = (deps: {
   authGuard: ProdAuthGuard;
+  telemetryEnv?: Record<string, string | undefined>;
   repository: FeatureStateRepository;
   getSigningSecret: () => string;
 }): Hono => {
@@ -25,14 +27,24 @@ export const createF11TelemetrySloRoute = (deps: {
     getSigningSecret: deps.getSigningSecret,
   });
 
+  const observer = createObserver(deps.telemetryEnv ?? {}, deps.getSigningSecret);
   const buildSubApp = (): Hono => {
     const sub = new Hono();
+    const authenticated = new WeakMap<object, string>();
+    sub.use('*', async (c, next) => {
+      const start = performance.now();
+      await next();
+      const tenant = authenticated.get(c);
+      if (tenant && !c.req.path.endsWith('/service-health')) {
+        observer.observe(tenant, c.req.method, c.res.status, performance.now() - start);
+      }
+    });
 
     const authenticateRequest = async (
       c: { req: { header: (name: string) => string | undefined } },
       role: ProdRole,
     ) => {
-      return await deps.authGuard.authenticate(
+      const result = await deps.authGuard.authenticate(
         {
           authorization: c.req.header('authorization'),
           apiKey: c.req.header('x-api-key'),
@@ -43,6 +55,10 @@ export const createF11TelemetrySloRoute = (deps: {
           requiredRole: role,
         },
       );
+      if (result.ok) {
+        authenticated.set(c, result.principal.tenantId);
+      }
+      return result;
     };
 
     sub.post('/', async (c) => {
@@ -129,6 +145,14 @@ export const createF11TelemetrySloRoute = (deps: {
         200 as ContentfulStatusCode,
         auth.headers,
       );
+    });
+
+    sub.get('/service-health', async (c) => {
+      const auth = await authenticateRequest(c, 'admin');
+      if (!auth.ok) {
+        return c.json({ error: auth.code }, auth.status, auth.headers);
+      }
+      return c.json(observer.snapshot(auth.principal.tenantId), 200, { 'Cache-Control': 'private, no-store' });
     });
 
     sub.get('/metrics', async (c) => {

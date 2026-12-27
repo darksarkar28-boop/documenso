@@ -1,6 +1,7 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StudioFeature } from './features';
+import { ServiceHealth } from './service-health';
 import { StudioProgress } from './studio-progress';
 import {
   buildStudioRequestInit,
@@ -370,6 +371,10 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           <p className="text-muted-foreground text-sm">{activeFeature.summary}</p>
         </div>
       </div>
+
+      {activeFeature.id === 'R33-F11' && (
+        <ServiceHealth key={JSON.stringify([activeEndpoint, tenantId])} endpoint={activeEndpoint} tenantId={tenantId} />
+      )}
 
       {feedback !== null && (
         <div

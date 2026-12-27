@@ -171,6 +171,12 @@ const run = async () => {
         };
         await mutation('POST', definition.apiPath, `Create ${id} Record`, 201);
         await expect(page.getByText('v1', { exact: true })).toBeVisible();
+        if (id === 'R33-F11') {
+          await page.getByRole('button', { name: 'Refresh service metrics' }).click();
+          const view = page.getByRole('region', { name: 'Measured service traffic' });
+          await expect(view).toContainText(/[1-9][0-9]* requests · P95/);
+          await expect(view).toContainText('OTLP disabled');
+        }
         await page.reload();
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         await page.getByRole('button', { name: 'Watch progress' }).click();

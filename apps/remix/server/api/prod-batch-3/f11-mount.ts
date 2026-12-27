@@ -11,6 +11,7 @@ import { createF11TelemetrySloRoute } from './f11-telemetry-slo';
 
 export const createIsolatedF11App = (deps: {
   authGuard: ProdAuthGuard;
+  telemetryEnv?: Record<string, string | undefined>;
   prismaClient: Batch3PrismaClientLike;
   getSigningSecret: () => string;
 }): Hono => {
@@ -22,6 +23,7 @@ export const createIsolatedF11App = (deps: {
     createF11TelemetrySloRoute({
       authGuard: deps.authGuard,
       repository: repositories.f11,
+      telemetryEnv: deps.telemetryEnv,
       getSigningSecret: deps.getSigningSecret,
     }),
   );
@@ -36,6 +38,7 @@ export const createLiveF11Route = (envSource: Record<string, string | undefined>
   return createIsolatedF11App({
     authGuard,
     prismaClient,
+    telemetryEnv: envSource,
     getSigningSecret: () => resolveValidatedSigningSecret(envSource),
   });
 };
