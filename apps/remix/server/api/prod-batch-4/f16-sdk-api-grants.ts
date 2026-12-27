@@ -18,6 +18,7 @@ export const createF16SdkApiGrantsRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
   isEnabled?: (tenant: string) => boolean;
+  admitGrant?: (tenant: string, id: string, capacity: number) => Promise<number | null>;
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF16SdkApiGrantsService({
@@ -143,7 +144,23 @@ export const createF16SdkApiGrantsRoute = (deps: {
       if (!record || !checkSdkCredential(record, key, 'contract:read')) {
         return c.json({ error: 'INVALID_GRANT' }, 401);
       }
-      const { apiVersion, contractFingerprint, openApiSchemaSha256 } = record.payload_json as F16PayloadState;
+      const { apiVersion, contractFingerprint, openApiSchemaSha256, rateLimitPerMin } =
+        record.payload_json as F16PayloadState;
+      if (
+        !deps.admitGrant ||
+        !Number.isSafeInteger(rateLimitPerMin) ||
+        rateLimitPerMin < 10 ||
+        rateLimitPerMin > 10000
+      ) {
+        return c.json({ error: 'GRANT_QUOTA_UNAVAILABLE' }, 503);
+      }
+      const remaining = await deps.admitGrant(tenant, record.id, rateLimitPerMin);
+      c.header('RateLimit-Limit', String(rateLimitPerMin));
+      c.header('RateLimit-Remaining', String(remaining ?? 0));
+      if (remaining === null) {
+        c.header('Retry-After', '60');
+        return c.json({ error: 'GRANT_QUOTA_EXCEEDED' }, 429);
+      }
       return c.json({ apiVersion, contractFingerprint, openApiSchemaSha256 });
     });
 

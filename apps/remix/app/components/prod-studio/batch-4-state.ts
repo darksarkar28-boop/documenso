@@ -19,6 +19,7 @@ export const BATCH_4_FEATURES: readonly Batch4FeatureMetadata[] = [
     aliasPath: '/api/v2/documenso/frozen-v1-0-openapi-grpc-typed-client-sdks',
     defaultCreatePayload: {
       grantName: 'grant-name-01',
+      rateLimitPerMin: 10,
       sdkLanguage: 'typescript',
       scopes: ['contract:read'],
       openApiSchemaSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
