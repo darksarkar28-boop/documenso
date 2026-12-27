@@ -14,10 +14,11 @@ import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react';
 import { Loader } from 'lucide-react';
 import { DateTime } from 'luxon';
-import { useMemo, useTransition } from 'react';
+import { useMemo, useState, useTransition } from 'react';
 import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 
+import { EnvelopeSaveAsTemplateDialog } from '~/components/dialogs/envelope-save-as-template-dialog';
 import { DocumentStatus } from '~/components/general/document/document-status';
 import { useCurrentTeam } from '~/providers/team';
 
@@ -50,6 +51,9 @@ export const DocumentsTable = ({
 
   const team = useCurrentTeam();
   const [isPending, startTransition] = useTransition();
+  // A refreshed column definition remounts the action cell. Keep the active
+  // dialog outside the row and bind its target to the selected team.
+  const [templateSource, setTemplateSource] = useState<{ envelopeId: string; teamId: number } | null>(null);
 
   const updateSearchParams = useUpdateSearchParams();
 
@@ -117,6 +121,7 @@ export const DocumentsTable = ({
               <DocumentsTableActionButton row={row.original} />
               <DocumentsTableActionDropdown
                 row={row.original}
+                onSaveAsTemplate={team ? (envelopeId) => setTemplateSource({ envelopeId, teamId: team.id }) : undefined}
                 onMoveDocument={onMoveDocument ? () => onMoveDocument(row.original.envelopeId) : undefined}
               />
             </div>
@@ -195,6 +200,18 @@ export const DocumentsTable = ({
       >
         {(table) => <DataTablePagination additionalInformation="VisibleCount" table={table} />}
       </DataTable>
+      {templateSource && team?.id === templateSource.teamId && (
+        <EnvelopeSaveAsTemplateDialog
+          key={templateSource.envelopeId}
+          envelopeId={templateSource.envelopeId}
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setTemplateSource(null);
+            }
+          }}
+        />
+      )}
 
       {isPending && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/50">

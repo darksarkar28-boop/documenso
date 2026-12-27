@@ -30,6 +30,16 @@ import { aiRoute } from './api/ai/route';
 import { downloadRoute } from './api/download/download';
 import { filesRoute } from './api/files/files';
 import { createLiveDocumensoAuthGuard } from './api/prod-auth-guard';
+import { createLiveF03Route } from './api/prod-batch-1/f03-mount';
+import { createLiveF04Route } from './api/prod-batch-1/f04-mount';
+import { createLiveF06Route } from './api/prod-batch-2/f06-mount';
+import { createLiveF09Route } from './api/prod-batch-2/f09-mount';
+import { createLiveF11Route } from './api/prod-batch-3/f11-mount';
+import { createLiveF13Route } from './api/prod-batch-3/f13-mount';
+import { createLiveF15Route } from './api/prod-batch-3/f15-mount';
+import { createLiveF16Route } from './api/prod-batch-4/f16-mount';
+import { createLiveF17Route } from './api/prod-batch-4/f17-mount';
+import { createLiveF21Route } from './api/prod-batch-5/f21-mount';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
 import { appMiddleware } from './middleware';
@@ -126,6 +136,17 @@ app.use(
   '/api/v2/documenso/*',
   protectProductionMutations(createLiveDocumensoAuthGuard(), postgresTenantPolicy(prisma)),
 );
+
+app.route('/api/v2', createLiveF03Route());
+app.route('/api/v2', createLiveF04Route());
+app.route('/api/v2', createLiveF06Route());
+app.route('/api/v2', createLiveF09Route());
+app.route('/api/v2', createLiveF11Route());
+app.route('/api/v2', createLiveF13Route());
+app.route('/api/v2', createLiveF15Route());
+app.route('/api/v2', createLiveF16Route());
+app.route('/api/v2', createLiveF17Route());
+app.route('/api/v2', createLiveF21Route());
 
 // Auth server.
 app.route('/api/auth', auth);

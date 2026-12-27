@@ -1,3 +1,4 @@
+import { SDK_SCHEMA_SHA256 } from '../../../../../core/prod-batch-4/f16_contract';
 export type Batch4FeatureId = 'R33-F16' | 'R33-F17' | 'R33-F18' | 'R33-F19' | 'R33-F20';
 
 export type Batch4FeatureMetadata = {
@@ -14,21 +15,24 @@ export const BATCH_4_FEATURES: readonly Batch4FeatureMetadata[] = [
   {
     id: 'R33-F16',
     name: 'Frozen v1.0 OpenAPI, gRPC & Typed Client SDKs',
-    summary: 'Version-frozen OpenAPI 3.1/gRPC API grants, scoped SDK tokens, and typed client compatibility checks.',
+    summary:
+      'Manage keys for the v1 grant discovery API. The key appears once. Rotation retires the previous key immediately.',
     apiPath: '/api/v2/documenso/sdk-api-grants',
     aliasPath: '/api/v2/documenso/frozen-v1-0-openapi-grpc-typed-client-sdks',
     defaultCreatePayload: {
       grantName: 'grant-name-01',
+      rateLimitPerMin: 10,
       sdkLanguage: 'typescript',
-      scopes: ['scopes-01'],
-      openApiSchemaSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      scopes: ['contract:read'],
+      openApiSchemaSha256: SDK_SCHEMA_SHA256,
     },
     defaultUpdatePatch: { status: 'ROTATING' },
   },
   {
     id: 'R33-F17',
     name: 'Postgres & Object Store Partitioning & Backup',
-    summary: 'Tenant-aware Postgres partitioning, object-store lifecycle tiers, and PITR backup verification.',
+    summary:
+      'Review partition placement and check retained backup versions before archiving. Catalog changes do not run database migrations.',
     apiPath: '/api/v2/documenso/storage-partitions',
     aliasPath: '/api/v2/documenso/postgres-object-store-partitioning-backup',
     defaultCreatePayload: {

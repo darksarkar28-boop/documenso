@@ -8,7 +8,7 @@ The `/api/v2/documenso/*` control routes accept up to 1 MiB per mutation, measur
 
 1. Use Node 24, npm 11.19.1 and PostgreSQL 15. Use a dedicated disposable database for integration tests. Start development services with `npm run dx:up`, copy `.env.example` only if `.env` is absent, run `npm ci`, then generate and migrate as below. Repeat deploy to verify idempotence. The tenant policy migration adds one bucket per active organisation. Application rollback can leave that table in place. Do not roll back usage or audit records with the application.
 2. Supply a distinct server-only `DOCUMENSO_PROD_SIGNING_SECRET` from a secret manager (at least 32 random bytes). Rotation invalidates outstanding v1 bearer tokens. Keep `NEXTAUTH_SECRET` separate for session signatures. Send only one explicit credential. Session calls must come from the configured origin and include `x-tenant-id` when the user belongs to more than one organisation.
-3. Mount each reviewed feature under `/api/v2` **after** the shared CSRF, rate and mutation middleware and **before** the tRPC catch-all. Use the same server-side feature gate for both aliases. The base PR has no downstream feature implementations. `DOCUMENSO_PROD_FEATURES` is a comma-separated Studio display list (e.g. `R33-F01,R33-F03`), default empty. It does not grant access. Enable a console only after the corresponding route is deployed. Disable the feature on the server before removing the display entry.
+3. Mount each reviewed feature under `/api/v2` **after** the shared CSRF, rate and mutation middleware and **before** the tRPC catch-all. Use the same server-side feature gate for both aliases. The console and the live guard require both the feature list and a per-feature organisation list. Both default to empty. Enable only registered routes.
 4. Send `Idempotency-Key` on create and `expectedVersion` in a patch. Send the current quoted version on deletion, e.g. `If-Match: "2"`. Missing or malformed preconditions return 428. Refresh on 409, then ask the user to reconcile edits. Reuse a key only for an unchanged request. A deleted key cannot replay private data. Ledger rows remain available for reconciliation.
 5. The admission policy charges writes once for either alias. A 60-token burst refills at 30/s. Five server failures within 30 seconds open a per-tenant circuit. Honour Retry-After on 429 and 503. Monitor database errors separately. Standalone route tests must mount `protectProductionMutations(guard, postgresTenantPolicy(prisma))` before the handler and isolate their PostgreSQL tenant IDs. Use `CI=true npm run test:dev -w @documenso/app-tests -- production-studio.spec.ts` with a running application for the signed-session browser check.
 
@@ -129,3 +129,117 @@ Run `npm ci` with lifecycle scripts enabled. The root postinstall must apply bot
 The application still uses Zod 3.25.76. The local patch rejects oversized bounded arrays before element validation, rejects oversized v3 sets, and checks the error count between batches of up to 64 elements in asynchronous array validation. Synchronous validation checks between elements. A single element can emit multiple issues. Keep request size limits in place. The regression tests exercise CommonJS and ESM, including the embedded v4 array parser. Installations with scripts disabled lack this protection.
 
 Run `npm audit --audit-level=high` and repeat with `--omit=dev`. The version scanner continues to flag Zod, Inngest and the Plain SDK for GHSA-mrhx-c7xc-m3w5. Track the migration of all consumers to a supported patched release. Remove the backport only after verifying both module formats and the service contracts. The CLI installer requires the updated tar extraction API in inngest-cli 1.58.1 or newer.
+
+## Integrating a Studio feature
+
+Work on the existing feature branch. Preserve both the feature commit and the reviewed foundation in its history. Keep the foundation branch available to older PRs. When a child is ready for the default branch, retarget it to main and rerun the full application, Docker, CodeQL and browser jobs.
+
+1. Register the live factory after the shared production middleware and before the v2 catch-all. During a merge keep every existing import and mount, sorted by feature number. Wrap the live authentication guard in `tenantFeatureGuard` so the canonical endpoint and alias enforce the same policy.
+2. Keep the global switch and the organisation list disabled by default. For example, in a disposable test deployment for F06, set `DOCUMENSO_PROD_FEATURES=R33-F06`, `DOCUMENSO_PROD_TENANTS_R33_F06=org_test` and an independent high-entropy `DOCUMENSO_PROD_SIGNING_SECRET`. Restart the server. Use an administrator session in the listed organisation. A team key cannot administer organisation-wide data. Never trust tenant or role claims supplied directly in a form.
+3. Exercise the shipped Studio template against the live factory. POST with an Idempotency-Key of at least eight characters, then GET through the alias. Include expectedVersion in PATCH and a quoted If-Match version in DELETE. After a conflict reload the record. Retry a transient failure with the original key. Never retry a changed payload with that key.
+4. Add a PostgreSQL contract file alongside the isolated tests. Call `verifyStudioFeature` with the live factory and a tenant-limited cleanup callback. Cover distinct domain risks separately. Check that a cross-tenant request cannot expose the resource, concurrent duplicate creates charge once, stale changes fail and deleted state is hidden.
+5. Run the native migrations twice, the production Vitest configuration, strict batch type checks, Biome and Remix type checking. Use the following browser check from the repository root with a disposable migrated database on loopback. Substitute the ID implemented on your branch. Pass `--chromium=/path/to/chromium` only when using a system browser.
+
+```sh
+CI=true node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-studio-browser.ts --disposable R33-F06
+```
+
+To test all registrations replace the ID with `--mounted`. The verification workflow runs this after the native PostgreSQL tests. Keep the explicit `app.route('/api/v2', createLiveF06Route());` pattern so the test discovers new mounts. It fails if none match.
+
+The browser check starts a temporary loopback server, mounts the selected Hono factories, bundles the shipped console and creates a database-backed organisation, administrator and signed session cookie. It verifies CSRF rejection, persisted create, reload, alias update, live progress, deletion and retained usage. After the journeys, it checks that demotion returns 403 and revocation returns 401. Dispose of the database afterwards. This leaves test accounts, tombstones and ledger entries. It does not exercise the Remix sign-in screen, reverse proxy or external providers.
+
+### Record progress
+
+Choose **Watch progress** on one row. The console subscribes to `GET /:id/events` with `Accept: text/event-stream`, the same tenant header as other reads and a numeric `Last-Event-ID`. Version zero requests full history. On reconnect send the last version processed, even if switching aliases. No credentials belong in the URL. The stream polls once a second, rechecks access and terminates after 20 seconds so the client can reconnect. Keep proxy buffering disabled and allow at least 20 seconds for streaming responses.
+
+A transition carries only feature, record ID, version, status and checksum. A malformed cursor returns 400, an unavailable record returns 404 and a cursor ahead of the record or a damaged chain returns 409. Stop and reload after a conflict. Deletion ends the subscription. This feed reads the committed audit chain and does not deliver external webhooks. Load-test concurrent subscriptions against the target database pool before widening rollout.
+
+To roll back, remove the organisation or feature from both configurations and restart the app. Keep the audit chain, usage and tombstones. No schema change or backfill is needed for this routing layer. Document additional secrets, data migrations, recovery steps, pending integration work and evidence on each PR. Keep #1, #2, #11 and #85 open.
+
+### Checking a Studio relationship
+
+The stored F09 record is a policy preview. It cannot grant access or change SpiceDB. A server can request a fresh decision at `GET /api/v2/documenso/rebac-isolation/:id/check` or the roadmap alias. The response is scoped to the authenticated user, selected tenant and current policy version. Only an explicit positive response with a provider revision is eligible. A provider failure returns 503 and denies access.
+
+Set `DOCUMENSO_SPICEDB_ORIGIN` to the deployment's HTTPS origin and configure `DOCUMENSO_SPICEDB_TOKEN` separately from the bearer signing key. Only loopback supports plain HTTP. Keep schema and relationship writes in the trusted provisioning service. The `spiceObject` helper maps both the resource and the user into tenant-specific object IDs. Use it for relationship provisioning as well. Each permission query requests full consistency. The check returns the provider's opaque revision in `checkedAt`.
+
+A live check requires an active administrator membership and the user's numeric ID as the subject. Use the owning organisation ID, numeric team ID or primary envelope ID. Documents and templates require the current sender. Vaults, expanded tuples, service accounts and missing network or MFA evidence are denied. Client IP headers and submitted MFA flags do not grant access. Removing the provider configuration disables positive answers without deleting records.
+
+The verification workflow starts an isolated in-memory SpiceDB instance on a random loopback port with a disposable key. It checks both aliases, a different tenant's relationship, actual grant and removal, missing resources, identity mismatch, invalid provider credentials, administrative demotion and untrusted network and MFA headers. Run this fixture only against disposable services. It installs a test schema.
+
+### Measuring telemetry API traffic
+
+Use **Refresh service metrics** in F11 or GET `/api/v2/documenso/telemetry-slo/service-health` under either alias as an enabled organisation administrator. This view counts requests handled by the telemetry API on one instance. The snapshot endpoint excludes its own reads. It reports P95, P99, client and server errors and requests lasting at least a second over the last 256 observations. The cache holds up to 128 organisations and resets on restart or eviction. Export counters are cumulative during that cache lifetime. The existing `/metrics` endpoint still reflects client-submitted diagnostic windows. Never charge, grant availability credits or page a responder based on those submissions.
+
+To opt into exporting server spans, configure `DOCUMENSO_STUDIO_OTLP_ORIGIN` with a trusted collector's HTTPS origin or a loopback HTTP origin. A local collector can forward to the monitoring provider using its own credentials. No credentials, paths or query strings belong in the origin. Remove that variable or set `DOCUMENSO_DISABLE_TELEMETRY=true` and restart to stop export. The instance dashboard still works.
+
+The worker batches at most 32 spans per request and bounds the waiting queue at 256. It samples one in ten ordinary successes and selects all slow requests and HTTP errors for export. It adds a `studio.slo.breach` span event for a 5xx or one-second threshold breach. It emits generated span IDs, a keyed tenant label, method, status and timing. It omits request paths, IDs, queries, trace submissions, identities and credentials. A rejected batch or full queue increases the failure count without blocking API responses. These counters are diagnostic and can be lost on restart.
+
+CI uses a disposable OpenTelemetry collector and checks that a private marker in the path, query and actor email never reaches its debug output. It also tests tenant separation, rejected requests, an unavailable collector and the opt-out. Before rollout, measure CPU overhead on the intended workload, connect the collector to the approved monitoring backend and confirm alert receipt and retention policy.
+
+### Delivering Studio CloudEvents
+
+The default Studio payload creates an isolated outbox record. Older records and requests without `queueDelivery: true` never enter network delivery. Delivery uses the existing transactional outbox and usage ledger. The worker runs separately. The operator must approve a specific destination for each tenant and workflow.
+
+1. Enable F13 and the test tenant through the normal Studio switches on both processes. List exact HTTPS origins in `DOCUMENSO_WEBHOOK_ORIGINS`. Use standard port 443 and public IPv4 DNS. The worker rejects private or mixed IPv4 answers, connects directly to the checked address with the original TLS hostname, and never follows a redirect.
+2. Set `DOCUMENSO_CLOUDEVENT_ROUTES` to a JSON array of objects with `id`, `tenantId`, `workflowId` and `targetWebhookUrl`. Each tenant, workflow and full URL combination must be unique. Use an immutable ID consisting of letters, digits, hyphens or underscores. A new destination requires a new approval.
+3. Set the same private `DOCUMENSO_CLOUDEVENT_QUEUE_SECRET` in the web and worker environments. Give only the worker and receiver the corresponding `DOCUMENSO_CLOUDEVENT_KEY_<id>`. Generate separate random secrets of at least 32 characters for each purpose and subscription. Keep all keys out of the request, the logs and Git. Set `DOCUMENSO_CLOUDEVENT_DELIVERY=enabled` on both processes.
+4. Start `node --import tsx scripts/workers/studio-cloudevents.ts` in the repository environment with database access. Add `--once` to process at most one eligible item per subscription. Enqueue an approved event explicitly. Monitor the transitions through either alias in Studio.
+5. At the receiver, validate the raw UTF-8 body, Idempotency-Key, X-Documenso-Timestamp and X-Documenso-Signature. Remove the `v1=` prefix and use the `verifyMessage` helper in `core/prod-batch-3/f13_https.ts`. It checks an HMAC over `v1.<unix seconds>.<event ID>.<body>` and allows five minutes of clock skew. Store the event ID with the business write in one transaction. Repeated deliveries must return success without repeating the write.
+
+A worker claims a 30-second lease before network I/O. Success requires a 2xx response. Transport errors, 408, 429 and 5xx use exponential delay with jitter until the attempt limit. Other failures enter DEAD_LETTERED. A versioned PATCH with status ENQUEUED and a nonempty operator note replays a dead letter without changing the event ID or charging again. An acknowledgement proves only that the receiver accepted the HTTP request. In-flight requests can finish after a shutdown. Stop the worker and remove the opt-in to pause new deliveries. Drain pending rows before rotating the queue key, since the original key authenticates their contents.
+
+The PostgreSQL contract starts a disposable HTTPS receiver with an ephemeral certificate. It checks concurrent claims, two 503 responses, delayed retry, a dead letter, replay, acceptance, single billing, redirect refusal and rejection of changed event data. The local TLS test supplies the receiver address directly and tests public DNS filtering separately. No deployment subscriptions or external services are used.
+
+## CI quality reports (R33-F15)
+
+The verification workflow compiles the translation catalogs, loads the application’s v2 OpenAPI document and compares each operation with `scripts/ci/studio-openapi-baseline.json`. The fingerprint includes the HTTP operation, shared components, path parameters, security and OpenAPI version. Server URLs are excluded. A description change can trigger a review. Additions are reported and removals or changes fail. Reports reject repeated method and path pairs and accept up to 256 operations in each snapshot.
+
+Run the following from the repository root with the native dependencies, generated Prisma client and a migrated, disposable PostgreSQL database on loopback.
+
+```sh
+npm run translate:compile
+node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-quality.test.ts
+```
+
+The test signs its measurements with an ephemeral Ed25519 key and verifies them through the live tenant-scoped API. It checks both aliases with 16 other tenants and times 80 in-process service reads at concurrency eight. The job summary shows the revision, drift counts, isolation results and measured P95. The 120 ms threshold applies only to this read fixture. The CI database is disposable. The ephemeral key has no authority in deployed environments.
+
+For an intentional API change, inspect the change in the running app's `/api/v2/openapi.json` and its compatibility impact. Save the reviewed JSON from that endpoint to a private temporary file. To produce a proposed baseline from that file, run the following command and review the resulting diff before updating the committed baseline.
+
+```sh
+node --import tsx --input-type=module -e 'import {readFileSync} from "node:fs"; import {studioContracts} from "./scripts/ci/studio-contracts.ts"; console.log(JSON.stringify(studioContracts(JSON.parse(readFileSync(process.argv[1],"utf8"))),null,2))' /tmp/reviewed-openapi.json > /tmp/proposed-contracts.json
+diff -u scripts/ci/studio-openapi-baseline.json /tmp/proposed-contracts.json
+```
+
+In a deployed Studio, configure `DOCUMENSO_CI_VERIFICATION_KEY` with a trusted producer's public Ed25519 key in SPKI PEM format. Keep the signing key outside pull request workflows. The producer signs the canonical JSON for `{tenantId, report}` after parsing defaults and before adding `evidenceSignature` in base64url. Submit through the organisation-scoped endpoint with a unique idempotency key. A verified signature identifies the original report. Status changes and waivers are distinct audit transitions. Removing the verification key prevents new passing verdicts. The CI fixture does not post to a deployed endpoint or sign with a deployment credential.
+
+## Storage recovery and archive verification (R33-F17)
+
+In a disposable development cluster use PostgreSQL 15 client programs on PATH and a loopback database on port 54320 with a test-only `documenso` role allowed to create databases. Run the following command after dependency installation.
+
+```sh
+node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/studio-recovery.ts --disposable
+```
+
+The workflow uses the PostgreSQL service container's own tools. The drill creates two databases with random names, populates partitioned fixtures using the production placement helper and snapshots the first into memory. It tests authenticated encryption with a disposable key, rejects a damaged authentication tag, restores to the second database and compares every row including its partition. A later source update must be absent. It removes only databases that this invocation successfully created. Use CI timings for the fixture only. A production-sized restore, WAL replay and provider recovery exercise remain separate.
+
+Use `DOCUMENSO_BACKUP_BUCKET`, `DOCUMENSO_BACKUP_OWNER` (12-digit account ID), `DOCUMENSO_BACKUP_REGION` and `DOCUMENSO_BACKUP_KMS_KEY_ARN` to bind an S3 archive verifier to one deployment. The deployment identity must be able to read object metadata, retention and the KMS-protected checksum. Keep credentials in the platform's credential provider. No storage credential or network endpoint belongs in a Studio request.
+
+The external backup producer should write a versioned object at `<objectStorePrefix><tableName>/<recordId>/<lowercase-sha256>.dump` in the configured bucket. Use a full-object SHA-256 checksum, the configured KMS key and compliance retention covering at least the requested duration from upload. The archive transition issues a metadata request, checks the owner, object size, checksum, encryption, retention and version, then binds the receipt to the audit transition. It never uploads, deletes or rewrites a remote object. A missing checksum or rejected policy leaves the record unchanged. An unavailable verifier returns 503. Removal of the configuration blocks new archives and preserves prior receipts.
+
+The Studio table distinguishes requested retention from verified object metadata. An archive receipt is evidence about the object at verification time. It cannot establish the contents of a database restore or ongoing point-in-time recovery coverage.
+
+## Benchmark reads (R33-F21)
+
+The two benchmark routes coalesce simultaneous reads of a single tenant and record. To add the optional two-level cache, enable F21 for a test tenant and configure `DOCUMENSO_BENCHMARK_REDIS_URL` plus a separate random `DOCUMENSO_BENCHMARK_CACHE_KEY` of at least 32 characters. Use a private Redis service with TLS (`rediss://`). Plaintext connections are limited to loopback. Keep the key separate from the session and signing secrets. Omit both variables and restart to revert to PostgreSQL-only reads with coalescing.
+
+The cache stores at most 128 payloads locally and encrypts Redis values. It bypasses payloads above 64 KiB. The server caps the lifetime at 60 seconds. Each lookup checks the tenant, live record and current version in PostgreSQL. Changes invalidate both caches. Other replicas reject mismatched versions, including after deletion. Redis errors or unreadable entries cause a database read. To rotate, change the dedicated encryption key and restart workers. Allow the previous entries to expire. No database migration is required.
+
+In Studio choose Update, Purge and Apply Patch to invalidate a report. A purged report bypasses caching until a new status is recorded. This action affects benchmark payloads only. It sends no public CDN request. The latency dashboard displays reported data separately from CI measurements.
+
+For the integration test start disposable PostgreSQL and Redis on loopback, with Redis mapped to TCP port 16379. Run the following command after applying migrations.
+
+```sh
+node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-cache.test.ts
+```
+
+The workflow records P95 across 1,600 identical reads per mode after warming the connection pool. Each of 100 pairs alternates the order of 16 concurrent direct PostgreSQL reads and 16 coalesced reads. Compare deployment workloads independently, including cache misses, varying record IDs and authenticated HTTP requests.

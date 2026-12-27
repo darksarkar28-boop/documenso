@@ -11,6 +11,7 @@ on:
   push:
     branches:
       - main
+      - integration/studio-ten-20261227
   workflow_dispatch:
 
 permissions:
@@ -72,6 +73,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
       postgres:
         image: postgres:15
         env:
@@ -133,3 +141,85 @@ jobs:
         run: |
           npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
+
+      - name: Check versioned benchmark reads across Redis replicas and outages
+        run: node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-cache.test.ts
+
+      - name: Verify permission checks with disposable SpiceDB and PostgreSQL
+        env:
+          CI: 'true'
+        run: |
+          set -eu
+          export DOCUMENSO_SPICEDB_TOKEN="$(openssl rand -hex 32)"
+          echo "::add-mask::$DOCUMENSO_SPICEDB_TOKEN"
+          export SPICEDB_GRPC_PRESHARED_KEY="$DOCUMENSO_SPICEDB_TOKEN"
+          container="$(docker run -d -p 127.0.0.1::8443 -e SPICEDB_GRPC_PRESHARED_KEY authzed/spicedb:v1.58.0 serve --datastore-engine=memory --http-enabled)"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          export DOCUMENSO_SPICEDB_ORIGIN="http://$(docker port "$container" 8443/tcp)"
+          node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-spicedb.ts --disposable
+
+
+      - name: Verify scoped telemetry against a disposable OpenTelemetry collector
+        env:
+          CI: 'true'
+        run: |
+          set -eu
+          container="$(docker run -d -p 127.0.0.1::4318 -v "$PWD/scripts/ci/studio-collector.yaml:/etc/otelcol/config.yaml:ro" otel/opentelemetry-collector:0.167.0@sha256:5aa3a4501ec3748a48ec7bc1558ce8803d8250f3f859cd8fbc789f3f771dac83)"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          export DOCUMENSO_STUDIO_OTLP_ORIGIN="http://$(docker port "$container" 4318/tcp)"
+          # Docker can accept then reset a connection before the OTLP listener binds.
+          curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 1 --max-time 3 -H 'Content-Type: application/json' -d '{}' "$DOCUMENSO_STUDIO_OTLP_ORIGIN/v1/traces" || {
+            docker logs --tail 60 "$container"
+            exit 1
+          }
+          node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-studio-telemetry.ts --disposable
+          docker logs "$container" > "$RUNNER_TEMP/collector.log" 2>&1
+          grep -q 'studio.telemetry.request' "$RUNNER_TEMP/collector.log"
+          grep -q 'studio.tenant' "$RUNNER_TEMP/collector.log"
+          if grep -q 'never-export-me' "$RUNNER_TEMP/collector.log"; then
+            echo 'Request contents leaked into telemetry'
+            exit 1
+          fi
+
+
+      - name: Typecheck all ten Studio mounts in Remix
+        if: github.ref == 'refs/heads/integration/studio-ten-20261227'
+        env:
+          NODE_OPTIONS: '--max-old-space-size=6144'
+        run: npm run typecheck -w @documenso/remix
+
+      - name: Measure API drift, tenant isolation and read latency
+        timeout-minutes: 8
+        run: |
+          npm run translate:compile
+          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-quality.test.ts
+
+
+      - name: Restore partitioned PostgreSQL fixtures into a separate database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/studio-recovery.ts --disposable "$POSTGRES_CONTAINER"
+
+
+      - name: Generate and check four SDK grant discovery clients
+        run: |
+          if ! command -v protoc >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y protobuf-compiler
+          fi
+          bash scripts/ci/generate-studio-sdks.sh
+
+      - name: Retain generated discovery sources for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-grant-clients
+          path: ${{ runner.temp }}/studio-grant-clients
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Validate mounted Studio features on disposable PostgreSQL
+        env:
+          CI: 'true'
+        run: |
+          npx playwright install --only-shell chromium
+          node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-studio-browser.ts --disposable --mounted

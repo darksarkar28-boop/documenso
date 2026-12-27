@@ -102,7 +102,7 @@ export const BATCH_1_FEATURES: readonly Batch1FeatureMetadata[] = [
         hidePoweredBy: true,
       },
     },
-    defaultUpdatePatch: { status: 'COMPLETED', scope: 'COMPLETED_ONLY' },
+    defaultUpdatePatch: { status: 'ACTIVE', scope: 'SIGN_ONLY' },
   },
   {
     id: 'R33-F05',

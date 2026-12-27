@@ -1,6 +1,12 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BenchmarkForm, LatencyReports } from './benchmark-panel';
 import type { StudioFeature } from './features';
+import { QualitySummary } from './quality-summary';
+import { SdkGrantFields } from './sdk-grant-fields';
+import { ServiceHealth } from './service-health';
+import { StorageSummary } from './storage-summary';
+import { StudioProgress } from './studio-progress';
 import {
   buildStudioRequestInit,
   DEGRADED_BANNER_CLASS,
@@ -23,10 +29,27 @@ import {
 } from './studio-state';
 
 export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: StudioFeature; tenantId: string }) => {
-  const [draftKey, setDraftKey] = useState('');
+  const [watching, setWatching] = useState<string | null>(null);
+  const [issued, setIssued] = useState('');
+  useEffect(() => {
+    if (!issued) {
+      return;
+    }
+    const timer = setTimeout(() => setIssued(''), 60000);
+    return () => clearTimeout(timer);
+  }, [issued]);
+
+  const showCredential = (body: unknown) => {
+    if (isRecordObject(body)) {
+      const value = body.issuedKey ?? body.embeddedToken;
+      if (typeof value === 'string') {
+        setIssued(value);
+      }
+    }
+  };
+
   const request = useRef<AbortController | null>(null);
   const [useAliasPath, setUseAliasPath] = useState<boolean>(false);
-  const [apiKey, setApiKey] = useState<string>('');
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => generateIdempotencyKey(activeFeature.id));
   const [createPayloadText, setCreatePayloadText] = useState<string>(() =>
     JSON.stringify(
@@ -55,7 +78,6 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         ...buildStudioRequestInit({
           method: 'GET',
           tenantId,
-          apiKey,
         }),
       });
       const body = await readResponseJsonSafe(response);
@@ -75,17 +97,17 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
       const message = error instanceof Error ? error.message : 'Network error while fetching records.';
       setUiState(parseStudioUiState({ networkError: message }));
     }
-  }, [activeEndpoint, apiKey, tenantId]);
+  }, [activeEndpoint, tenantId]);
 
   useEffect(() => {
     void fetchRecords();
     return () => request.current?.abort();
   }, [fetchRecords]);
 
-  const handleCreateRecord = async () => {
+  const handleCreateRecord = async (source = createPayloadText) => {
     let parsedPayload: unknown;
     try {
-      parsedPayload = JSON.parse(createPayloadText) as unknown;
+      parsedPayload = JSON.parse(source) as unknown;
     } catch {
       setFeedback({
         tone: 'error',
@@ -94,6 +116,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
       return;
     }
 
+    setIssued('');
     setMutationBusy(true);
     setFeedback(null);
     try {
@@ -102,7 +125,6 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         buildStudioRequestInit({
           method: 'POST',
           tenantId,
-          apiKey,
           idempotencyKey,
           body: parsedPayload,
         }),
@@ -121,6 +143,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         return;
       }
 
+      showCredential(body);
       setFeedback({
         tone: 'success',
         message: `Created record via ${activeEndpoint} (Idempotency-Key: ${idempotencyKey}).`,
@@ -168,6 +191,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
       return;
     }
 
+    setIssued('');
     setMutationBusy(true);
     setFeedback(null);
     try {
@@ -176,7 +200,6 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         buildStudioRequestInit({
           method: 'PATCH',
           tenantId,
-          apiKey,
           body: {
             ...parsedPatch,
             expectedVersion: editingTarget.expectedVersion,
@@ -197,6 +220,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         return;
       }
 
+      showCredential(body);
       setFeedback({
         tone: 'success',
         message: `Updated ${editingTarget.id} (expectedVersion ${editingTarget.expectedVersion}).`,
@@ -212,6 +236,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
   };
 
   const handleSoftDelete = async (record: StudioRecord) => {
+    setIssued('');
     setMutationBusy(true);
     setFeedback(null);
     try {
@@ -221,7 +246,6 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           method: 'DELETE',
           expectedVersion: record.version,
           tenantId,
-          apiKey,
         }),
       );
       const body = await readResponseJsonSafe(response);
@@ -242,6 +266,9 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         tone: 'success',
         message: `Soft-deleted record ${record.id}.`,
       });
+      if (watching === record.id) {
+        setWatching(null);
+      }
       if (editingTarget !== null && editingTarget.id === record.id) {
         setEditingTarget(null);
       }
@@ -285,32 +312,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         </div>
 
         <div className="flex flex-col gap-2 pt-2 sm:flex-row sm:items-end">
-          <div className="flex flex-1 flex-col gap-1">
-            <label htmlFor="studio-api-key" className="font-medium text-muted-foreground text-xs">
-              Optional API key
-            </label>
-            <input
-              id="studio-api-key"
-              type="password"
-              value={draftKey}
-              onChange={(event) => setDraftKey(event.target.value)}
-              placeholder="Leave blank to authenticate with session cookies"
-              autoComplete="off"
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-foreground text-sm"
-            />
-            <button
-              type="button"
-              disabled={mutationBusy || draftKey === apiKey}
-              onClick={() => {
-                setApiKey(draftKey);
-                setEditingTarget(null);
-                setFeedback(null);
-              }}
-              className={SECONDARY_BUTTON_CLASS}
-            >
-              Apply credentials
-            </button>
-          </div>
+          <p className="flex-1 text-muted-foreground text-sm">Using your organisation administrator session.</p>
           <div className="rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
             <div>
               Active endpoint: <code className="font-mono text-foreground">{activeEndpoint}</code>
@@ -321,6 +323,49 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           </div>
         </div>
       </header>
+      {watching && (
+        <StudioProgress
+          id={watching}
+          endpoint={activeEndpoint}
+          tenantId={tenantId}
+          feature={activeFeature.id}
+          onClose={() => setWatching(null)}
+        />
+      )}
+      {issued && (
+        <div className="flex flex-col gap-2 rounded-md border p-4">
+          <label htmlFor="issued-credential">
+            Save this credential now. It will disappear in one minute and cannot be retrieved again.
+          </label>
+          <input
+            id="issued-credential"
+            type="password"
+            readOnly
+            autoComplete="off"
+            value={issued}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className={SECONDARY_BUTTON_CLASS}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(issued);
+                  setIssued('');
+                } catch {
+                  setFeedback({ tone: 'error', message: 'Select the credential and copy it manually.' });
+                }
+              }}
+            >
+              Copy and hide
+            </button>
+            <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => setIssued('')}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="rounded-lg border border-border bg-card p-4">
         <div className="flex flex-col gap-1">
@@ -331,6 +376,13 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         </div>
       </div>
 
+      {activeFeature.id === 'R33-F11' && (
+        <ServiceHealth key={JSON.stringify([activeEndpoint, tenantId])} endpoint={activeEndpoint} tenantId={tenantId} />
+      )}
+
+      {activeFeature.id === 'R33-F15' && uiState.kind === 'success' && <QualitySummary records={uiState.records} />}
+      {activeFeature.id === 'R33-F17' && uiState.kind === 'success' && <StorageSummary records={uiState.records} />}
+      {activeFeature.id === 'R33-F21' && uiState.kind === 'success' && <LatencyReports records={uiState.records} />}
       {feedback !== null && (
         <div
           role="alert"
@@ -364,24 +416,34 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           </div>
         </div>
 
-        <textarea
-          aria-label="Create JSON payload"
-          rows={6}
-          value={createPayloadText}
-          onChange={(event) => setCreatePayloadText(event.target.value)}
-          className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
-        />
-
-        <div className="mt-3 flex justify-end">
-          <button
-            type="button"
-            onClick={() => void handleCreateRecord()}
-            disabled={mutationBusy || draftKey !== apiKey}
-            className={PRIMARY_BUTTON_CLASS}
-          >
-            {mutationBusy ? 'Submitting...' : `Create ${activeFeature.id} Record`}
-          </button>
-        </div>
+        {activeFeature.id === 'R33-F21' ? (
+          <BenchmarkForm busy={mutationBusy} submit={handleCreateRecord} />
+        ) : (
+          <>
+            {' '}
+            {activeFeature.id === 'R33-F16' ? (
+              <SdkGrantFields source={createPayloadText} onChange={setCreatePayloadText} />
+            ) : (
+              <textarea
+                aria-label="Create JSON payload"
+                rows={6}
+                value={createPayloadText}
+                onChange={(event) => setCreatePayloadText(event.target.value)}
+                className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
+              />
+            )}
+            <div className="mt-3 flex justify-end">
+              <button
+                type="button"
+                onClick={() => void handleCreateRecord()}
+                disabled={mutationBusy}
+                className={PRIMARY_BUTTON_CLASS}
+              >
+                {mutationBusy ? 'Submitting...' : `Create ${activeFeature.id} Record`}
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {editingTarget !== null && (
@@ -393,24 +455,47 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
             </span>
           </div>
 
-          <textarea
-            aria-label="Update JSON patch"
-            rows={5}
-            value={editingTarget.patchText}
-            onChange={(event) =>
-              setEditingTarget({
-                ...editingTarget,
-                patchText: event.target.value,
-              })
-            }
-            className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
-          />
+          {activeFeature.id === 'R33-F21' ? (
+            <label className="flex flex-col gap-2 text-sm">
+              Benchmark status
+              <select
+                className="rounded-md border bg-background p-2"
+                value={JSON.parse(editingTarget.patchText).status}
+                onChange={(event) =>
+                  setEditingTarget({ ...editingTarget, patchText: JSON.stringify({ status: event.target.value }) })
+                }
+              >
+                <option value="SLA_MISSED">SLA missed</option>
+                <option value="WARMING">Warming</option>
+                <option value="PURGED">Purge</option>
+              </select>
+              Purge clears this report's cached payload. External CDN objects are unaffected.
+            </label>
+          ) : activeFeature.id === 'R33-F16' ? (
+            <SdkGrantAction
+              source={editingTarget.patchText}
+              onChange={(patchText) => setEditingTarget({ ...editingTarget, patchText })}
+            />
+          ) : (
+            <textarea
+              aria-label="Update JSON patch"
+              rows={5}
+              value={editingTarget.patchText}
+              onChange={(event) =>
+                setEditingTarget({
+                  ...editingTarget,
+                  patchText: event.target.value,
+                })
+              }
+              className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
+            />
+          )}
 
           <div className="mt-3 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => setEditingTarget(null)}
-              disabled={mutationBusy || draftKey !== apiKey}
+              disabled={mutationBusy}
               className={SECONDARY_BUTTON_CLASS}
             >
               Cancel
@@ -418,7 +503,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
             <button
               type="button"
               onClick={() => void handleSubmitUpdate()}
-              disabled={mutationBusy || draftKey !== apiKey}
+              disabled={mutationBusy}
               className={PRIMARY_BUTTON_CLASS}
             >
               {mutationBusy ? 'Updating...' : 'Apply Patch'}
@@ -512,8 +597,16 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
                       <div className="inline-flex items-center gap-2">
                         <button
                           type="button"
+                          className={ROW_UPDATE_BUTTON_CLASS}
+                          onClick={() => setWatching(record.id)}
+                          disabled={watching === record.id}
+                        >
+                          Watch progress
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleStartEdit(record)}
-                          disabled={mutationBusy || draftKey !== apiKey}
+                          disabled={mutationBusy}
                           className={ROW_UPDATE_BUTTON_CLASS}
                         >
                           Update
@@ -521,7 +614,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
                         <button
                           type="button"
                           onClick={() => void handleSoftDelete(record)}
-                          disabled={mutationBusy || draftKey !== apiKey}
+                          disabled={mutationBusy}
                           className={ROW_DELETE_BUTTON_CLASS}
                         >
                           Soft Delete

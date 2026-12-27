@@ -36,18 +36,20 @@ export const BATCH_3_FEATURES: readonly Batch3FeatureMetadata[] = [
   {
     id: 'R33-F13',
     name: 'CloudEvents Durable Workflow Bridge',
-    summary: 'CNCF CloudEvents 1.0 ingestion and durable workflow bridge with replayable delivery checkpoints.',
+    summary:
+      'Events stay local unless queueDelivery is true and the destination matches an enabled subscription. Update a dead letter with a reason to replay it. Only the worker can confirm delivery.',
     apiPath: '/api/v2/documenso/cloudevents-bridge',
     aliasPath: '/api/v2/documenso/r03-cloudevents-durable-workflow-bridge',
     defaultCreatePayload: {
       workflowId: 'workflow-id-01',
       sourceEventType: 'source-event-type-01',
       targetWebhookUrl: 'https://example.org',
+      queueDelivery: false,
       deliveryGuarantee: 'AT_LEAST_ONCE',
       partitionKey: 'partition-key-01',
       eventPayload: { amount: 100 },
     },
-    defaultUpdatePatch: { status: 'DISPATCHED' },
+    defaultUpdatePatch: { status: 'ENQUEUED', note: 'Reviewed by operator' },
   },
   {
     id: 'R33-F14',
@@ -66,7 +68,7 @@ export const BATCH_3_FEATURES: readonly Batch3FeatureMetadata[] = [
   {
     id: 'R33-F15',
     name: 'Automated Contract, Load & Regression CI Suite',
-    summary: 'Release-gating contract assertions, k6 load profiles, and regression baselines for production deploys.',
+    summary: 'Review contract changes, cross-tenant checks and measured response times. Only signed reports can pass.',
     apiPath: '/api/v2/documenso/ci-quality-suite',
     aliasPath: '/api/v2/documenso/automated-contract-load-regression-ci-suite',
     defaultCreatePayload: {

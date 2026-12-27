@@ -50,9 +50,14 @@ import { EnvelopeRenameDialog } from '../dialogs/envelope-rename-dialog';
 export type DocumentsTableActionDropdownProps = {
   row: TDocumentRow;
   onMoveDocument?: () => void;
+  onSaveAsTemplate?: (envelopeId: string) => void;
 };
 
-export const DocumentsTableActionDropdown = ({ row, onMoveDocument }: DocumentsTableActionDropdownProps) => {
+export const DocumentsTableActionDropdown = ({
+  row,
+  onMoveDocument,
+  onSaveAsTemplate,
+}: DocumentsTableActionDropdownProps) => {
   const { user } = useSession();
   const team = useCurrentTeam();
 
@@ -179,7 +184,15 @@ export const DocumentsTableActionDropdown = ({ row, onMoveDocument }: DocumentsT
           }
         />
 
-        <DropdownMenuItem onClick={() => setSaveAsTemplateDialogOpen(true)}>
+        <DropdownMenuItem
+          onSelect={() => {
+            if (onSaveAsTemplate) {
+              onSaveAsTemplate(row.envelopeId);
+            } else {
+              setSaveAsTemplateDialogOpen(true);
+            }
+          }}
+        >
           <FileOutputIcon className="mr-2 h-4 w-4" />
           <Trans>Save as Template</Trans>
         </DropdownMenuItem>
@@ -277,11 +290,13 @@ export const DocumentsTableActionDropdown = ({ row, onMoveDocument }: DocumentsT
         />
       </DropdownMenuContent>
 
-      <EnvelopeSaveAsTemplateDialog
-        envelopeId={row.envelopeId}
-        open={isSaveAsTemplateDialogOpen}
-        onOpenChange={setSaveAsTemplateDialogOpen}
-      />
+      {!onSaveAsTemplate && (
+        <EnvelopeSaveAsTemplateDialog
+          envelopeId={row.envelopeId}
+          open={isSaveAsTemplateDialogOpen}
+          onOpenChange={setSaveAsTemplateDialogOpen}
+        />
+      )}
 
       <EnvelopeRenameDialog
         id={row.envelopeId}

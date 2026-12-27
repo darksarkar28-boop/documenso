@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package documenso.sdk.v1;
+option go_package = "documenso/sdk/v1;discovery";
+option java_multiple_files = true;
+option java_package = "com.documenso.sdk.v1";
+
+// Transport metadata carries authorization and x-tenant-id.
+service Contracts {
+  rpc GetGrantContract (GrantContractRequest) returns (GrantContract);
+}
+message GrantContractRequest {
+  string id = 1;
+}
+message GrantContract {
+  string api_version = 1;
+  string contract_fingerprint = 2;
+  string open_api_schema_sha256 = 3;
+}

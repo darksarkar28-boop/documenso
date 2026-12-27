@@ -1,0 +1,160 @@
+import { randomBytes, randomInt } from 'node:crypto';
+import { hmacSha256Hex } from '../prod-batch-1/shared_primitives';
+
+type Environment = Record<string, string | undefined>;
+type Sample = { duration: number; status: number };
+type Window = { recent: Sample[]; exported: number; failed: number; skipped: number; updated: number };
+type Queued = { window: Window; span: Record<string, unknown> };
+
+const collector = (env: Environment) => {
+  if (env.DOCUMENSO_DISABLE_TELEMETRY === 'true' || env.DOCUMENSO_DISABLE_TELEMETRY === '1') {
+    return;
+  }
+  try {
+    const url = new URL(env.DOCUMENSO_STUDIO_OTLP_ORIGIN ?? '');
+    if (url.username || url.password || url.search || url.hash || url.pathname !== '/') {
+      return;
+    }
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
+      return new URL('/v1/traces', url);
+    }
+  } catch {
+    return;
+  }
+};
+const createWindow = (): Window => ({ recent: [], exported: 0, failed: 0, skipped: 0, updated: 0 });
+const shortId = (bytes: number) => randomBytes(bytes).toString('hex');
+
+export const createObserver = (env: Environment, secret: () => string) => {
+  const endpoint = collector(env);
+  const windows = new Map<string, Window>();
+  const keyFor = (tenant: string) => hmacSha256Hex(`studio:telemetry:v1:${tenant}`, secret());
+  const queue: Queued[] = [];
+  let flushing = false;
+
+  // The exporter never holds up an authenticated request or retains its body.
+  const flush = async () => {
+    if (!endpoint || flushing) {
+      return;
+    }
+    flushing = true;
+    try {
+      while (queue.length) {
+        const batch = queue.splice(0, 32);
+        let success = false;
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(2000),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              resourceSpans: [
+                {
+                  resource: { attributes: [{ key: 'service.name', value: { stringValue: 'documenso-studio' } }] },
+                  scopeSpans: [{ scope: { name: 'documenso.f11' }, spans: batch.map((item) => item.span) }],
+                },
+              ],
+            }),
+          });
+          if (response.status === 200) {
+            const result: unknown = await response.json();
+            success = Boolean(
+              result &&
+                typeof result === 'object' &&
+                (!('partialSuccess' in result) ||
+                  Number((result.partialSuccess as { rejectedSpans?: unknown })?.rejectedSpans ?? 0) === 0),
+            );
+          } else {
+            await response.body?.cancel();
+          }
+        } catch {
+          success = false;
+        }
+        for (const item of batch) {
+          if (success) {
+            item.window.exported++;
+          } else {
+            item.window.failed++;
+          }
+        }
+      }
+    } finally {
+      flushing = false;
+    }
+  };
+
+  const observe = (tenant: string, method: string, status: number, duration: number) => {
+    const id = keyFor(tenant);
+    const now = Date.now();
+    const window = windows.get(id) ?? createWindow();
+    windows.delete(id);
+    if (windows.size >= 128) {
+      const oldest = windows.keys().next().value;
+      if (oldest) {
+        windows.delete(oldest);
+      }
+    }
+    windows.set(id, window);
+    window.updated = now;
+    window.recent.push({ duration, status });
+    if (window.recent.length > 256) {
+      window.recent.shift();
+    }
+    if (!endpoint) {
+      return;
+    }
+    const breach = status >= 500 || duration >= 1000;
+    if (!breach && status < 400 && randomInt(10) !== 0) {
+      window.skipped++;
+      return;
+    }
+    if (queue.length >= 256) {
+      window.failed++;
+      return;
+    }
+    const end = BigInt(now) * 1000000n;
+    const start = end - BigInt(Math.round(duration * 1e6));
+    queue.push({
+      window,
+      span: {
+        traceId: shortId(16),
+        spanId: shortId(8),
+        kind: 2,
+        name: 'studio.telemetry.request',
+        startTimeUnixNano: String(start),
+        endTimeUnixNano: String(end),
+        attributes: [
+          { key: 'studio.tenant', value: { stringValue: id } },
+          { key: 'http.request.method', value: { stringValue: method } },
+          { key: 'http.response.status_code', value: { intValue: String(status) } },
+        ],
+        status: { code: status >= 500 ? 2 : 0 },
+        events: breach ? [{ name: 'studio.slo.breach', timeUnixNano: String(end) }] : [],
+      },
+    });
+    if (!flushing) {
+      queueMicrotask(() => void flush());
+    }
+  };
+
+  const snapshot = (tenant: string) => {
+    const window = windows.get(keyFor(tenant)) ?? createWindow();
+    const times = window.recent.map((sample) => sample.duration).sort((a, b) => a - b);
+    const percentile = (p: number) => Math.round((times[Math.ceil(times.length * p) - 1] ?? 0) * 100) / 100;
+    return {
+      samples: times.length,
+      p95: percentile(0.95),
+      p99: percentile(0.99),
+      errors: window.recent.filter((sample) => sample.status >= 500).length,
+      clientErrors: window.recent.filter((sample) => sample.status >= 400 && sample.status < 500).length,
+      slow: window.recent.filter((sample) => sample.duration >= 1000).length,
+      exporter: !endpoint ? 'disabled' : window.failed ? 'degraded' : 'enabled',
+      accepted: window.exported,
+      failed: window.failed,
+      unsampled: window.skipped,
+      updatedAt: window.updated ? new Date(window.updated).toISOString() : null,
+    };
+  };
+  return { observe, snapshot };
+};
