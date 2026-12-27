@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createSession, generateSessionToken } from '@documenso/auth/server/lib/session/session';
 import { formatSecureCookieName } from '@documenso/lib/constants/auth';
-import { DEFAULT_DOCUMENT_EMAIL_SETTINGS } from '@documenso/lib/types/document-email';
 import { logger } from '@documenso/lib/utils/logger';
 import { prisma } from '@documenso/prisma';
 import { serve } from '@hono/node-server';
@@ -15,6 +14,7 @@ import { features } from '../../apps/remix/app/components/prod-studio/features';
 import { createLiveDocumensoAuthGuard } from '../../apps/remix/server/api/prod-auth-guard';
 import { csrfMiddleware } from '../../apps/remix/server/csrf-middleware';
 import type { HonoEnv } from '../../apps/remix/server/router';
+import { needsEnvelope, seedStudioAdmin, seedStudioEnvelope } from '../../core/prod-foundation/studio-fixtures';
 import { postgresTenantPolicy, protectProductionMutations } from '../../core/prod-foundation/tenant-policy';
 
 const run = async () => {
@@ -98,47 +98,7 @@ const run = async () => {
     try {
       const origin = `http://127.0.0.1:${address.port}`;
       process.env.NEXT_PUBLIC_WEBAPP_URL = origin;
-      const user = await prisma.user.create({
-        data: { email: `studio-${tenantId}@example.org`, emailVerified: new Date() },
-      });
-      const groupId = randomUUID();
-      await prisma.organisation.create({
-        data: {
-          id: tenantId,
-          name: 'Disposable Studio test',
-          url: `studio-${tenantId}`,
-          type: 'ORGANISATION',
-          owner: { connect: { id: user.id } },
-          organisationClaim: {
-            create: {
-              id: randomUUID(),
-              teamCount: 1,
-              memberCount: 1,
-              envelopeItemCount: 5,
-              recipientCount: 5,
-              envelopeContentCount: 5,
-              envelopeContentImageCount: 5,
-              flags: {},
-              documentRateLimits: [],
-              emailRateLimits: [],
-              apiRateLimits: [],
-            },
-          },
-          organisationGlobalSettings: {
-            create: { id: randomUUID(), emailDocumentSettings: DEFAULT_DOCUMENT_EMAIL_SETTINGS },
-          },
-          organisationAuthenticationPortal: { create: { id: randomUUID() } },
-          groups: { create: { id: groupId, type: 'INTERNAL_ORGANISATION', organisationRole: 'ADMIN' } },
-        },
-      });
-      await prisma.organisationMember.create({
-        data: {
-          id: randomUUID(),
-          userId: user.id,
-          organisationId: tenantId,
-          organisationGroupMembers: { create: { id: randomUUID(), groupId } },
-        },
-      });
+      const { user, groupId } = await seedStudioAdmin(tenantId);
       const token = generateSessionToken();
       const session = await createSession(token, user.id, { ipAddress: '127.0.0.1', userAgent: 'Studio Playwright' });
       const name = formatSecureCookieName('sessionId');
@@ -157,6 +117,11 @@ const run = async () => {
           throw new Error('Missing definition');
         }
         await page.goto(`${origin}/${id}`);
+        if (needsEnvelope(id)) {
+          const binding = await seedStudioEnvelope(tenantId, user.id, id);
+          const payload = page.getByLabel('Create JSON payload');
+          await payload.fill(JSON.stringify({ ...JSON.parse(await payload.inputValue()), ...binding }));
+        }
         const refused = await page.request.post(origin + definition.apiPath, {
           headers: { Origin: 'https://untrusted.invalid', 'x-tenant-id': tenantId },
           data: {},
