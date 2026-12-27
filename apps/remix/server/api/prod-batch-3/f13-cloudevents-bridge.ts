@@ -6,6 +6,7 @@ import {
   f13CreateSchema,
   f13UpdateSchema,
 } from '../../../../../core/prod-batch-3/f13_cloudevents_bridge';
+import type { QueueConfig } from '../../../../../core/prod-batch-3/f13_subscriptions';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { progressStream } from '../../../../../core/prod-foundation/progress';
 
@@ -16,11 +17,13 @@ export const createF13CloudEventsBridgeRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
   allowedOrigins?: readonly string[];
+  queue?: QueueConfig;
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF13CloudEventsBridgeService({
     repository: deps.repository,
     allowedOrigins: deps.allowedOrigins,
+    queue: deps.queue,
     getSigningSecret: deps.getSigningSecret,
   });
 

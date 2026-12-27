@@ -1,7 +1,6 @@
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
-
 import type { FeatureStateRepository, FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import {
   type AuditTransition,
@@ -16,6 +15,7 @@ import {
   verifyAuditChain,
 } from '../prod-batch-1/shared_primitives';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
+import { type QueueConfig, type QueuedEvent, sealDelivery } from './f13_subscriptions';
 
 export const F13_FEATURE_CODE = 'R33-F13';
 export const F13_EVENT_TYPE = 'com.signet.r33.r03_cloudevents_durable_workflow_bridge.v1';
@@ -27,17 +27,19 @@ export const f13CreateSchema = z.object({
   deliveryGuarantee: z.enum(['AT_LEAST_ONCE', 'EXACTLY_ONCE_IDEMPOTENT']),
   partitionKey: z.string().min(1).max(128),
   maxAttempts: z.number().int().min(1).max(12).default(5),
+  queueDelivery: z.boolean().default(false),
   eventPayload: z.record(z.string(), z.unknown()),
   cursorSequence: z.number().int().min(0).default(0),
 });
 
-export const f13UpdateSchema = z.object({
-  expectedVersion: z.number().int().positive(),
-  status: z.enum(['ENQUEUED', 'DISPATCHED', 'ACKNOWLEDGED', 'DEAD_LETTERED']),
-  attemptCount: z.number().int().min(0).optional(),
-  lastHttpStatus: z.number().int().min(100).max(599).optional(),
-  note: z.string().max(512).optional(),
-});
+// Only the worker can claim a lease or publish a delivery receipt.
+export const f13UpdateSchema = z
+  .object({
+    expectedVersion: z.number().int().positive(),
+    status: z.literal('ENQUEUED'),
+    note: z.string().trim().min(1).max(512),
+  })
+  .strict();
 
 export type F13CreateInput = z.infer<typeof f13CreateSchema>;
 export type F13UpdateInput = z.infer<typeof f13UpdateSchema>;
@@ -49,6 +51,9 @@ export type F13SignedOutboxEnvelope = {
 };
 
 export type F13PayloadState = {
+  delivery?: QueuedEvent;
+  nextAttemptAt?: number;
+  replayCount?: number;
   workflowId: string;
   sourceEventType: string;
   targetWebhookUrl: string;
@@ -170,6 +175,7 @@ export const buildSignedOutboxEnvelope = (params: {
 export const createF13CloudEventsBridgeService = (deps: {
   repository: FeatureStateRepository;
   allowedOrigins?: readonly string[];
+  queue?: QueueConfig;
   getSigningSecret: () => string;
   resilience?: ReturnType<typeof createTenantResilienceController>;
 }) => {
@@ -219,6 +225,21 @@ export const createF13CloudEventsBridgeService = (deps: {
       };
     }
 
+    const route = deps.queue?.routes.find(
+      (item) =>
+        item.tenantId === principal.tenantId &&
+        item.workflowId === rawInput.workflowId &&
+        item.targetWebhookUrl === rawInput.targetWebhookUrl,
+    );
+    if (rawInput.queueDelivery && (!route || !deps.queue)) {
+      return {
+        ok: false,
+        status: 422,
+        code: 'SUBSCRIPTION_REQUIRED',
+        message: 'An enabled subscription must match this tenant, workflow and destination.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
     const requestHash = computePayloadHash(rawInput);
     const auditChain = appendAuditTransition([], {
       fromStatus: 'INIT',
@@ -243,6 +264,16 @@ export const createF13CloudEventsBridgeService = (deps: {
     });
 
     const payloadState: F13PayloadState = {
+      ...(rawInput.queueDelivery && route && deps.queue
+        ? {
+            delivery: {
+              subscriptionId: route.id,
+              envelope: signedOutbox.envelope,
+              seal: sealDelivery(deps.queue.key, route, signedOutbox.envelope, rawInput.maxAttempts),
+            },
+            nextAttemptAt: 0,
+          }
+        : {}),
       workflowId: rawInput.workflowId,
       sourceEventType: rawInput.sourceEventType,
       targetWebhookUrl: rawInput.targetWebhookUrl,
@@ -372,6 +403,16 @@ export const createF13CloudEventsBridgeService = (deps: {
     }
 
     const prevPayload = existing.payload_json as F13PayloadState;
+    const replay = existing.status === 'DEAD_LETTERED';
+    if (existing.status !== 'ENQUEUED' && !replay) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'DELIVERY_LOCKED',
+        message: 'Only queued or dead-lettered events can be updated.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
     const prevChain = Array.isArray(prevPayload.auditChain) ? prevPayload.auditChain : [];
     const nextChain = appendAuditTransition(prevChain, {
       fromStatus: existing.status,
@@ -380,8 +421,8 @@ export const createF13CloudEventsBridgeService = (deps: {
       payloadHash: computePayloadHash(input),
     });
     const nextAuditChecksum = nextChain[nextChain.length - 1]?.auditChecksum ?? existing.audit_checksum;
-    const nextAttemptCount = input.attemptCount ?? prevPayload.attemptCount;
-    const nextLastHttpStatus = input.lastHttpStatus ?? prevPayload.lastHttpStatus;
+    const nextAttemptCount = replay ? 0 : prevPayload.attemptCount;
+    const nextLastHttpStatus = replay ? undefined : prevPayload.lastHttpStatus;
 
     const event = createCloudEvent({
       type: F13_EVENT_TYPE,
@@ -404,6 +445,7 @@ export const createF13CloudEventsBridgeService = (deps: {
 
     const nextPayload: F13PayloadState = {
       ...prevPayload,
+      ...(replay ? { nextAttemptAt: 0, replayCount: (prevPayload.replayCount ?? 0) + 1 } : {}),
       attemptCount: nextAttemptCount,
       lastHttpStatus: nextLastHttpStatus,
       note: input.note ?? prevPayload.note,

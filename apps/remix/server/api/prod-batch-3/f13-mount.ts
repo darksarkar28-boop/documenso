@@ -1,5 +1,6 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
+import { type QueueConfig, queueConfig } from '../../../../../core/prod-batch-3/f13_subscriptions';
 import {
   type Batch3PrismaClientLike,
   createBatch3PrismaRepositories,
@@ -13,6 +14,7 @@ export const createIsolatedF13App = (deps: {
   authGuard: ProdAuthGuard;
   prismaClient: Batch3PrismaClientLike;
   allowedOrigins?: readonly string[];
+  queue?: QueueConfig;
   getSigningSecret: () => string;
 }): Hono => {
   const repositories = createBatch3PrismaRepositories(deps.prismaClient);
@@ -24,6 +26,7 @@ export const createIsolatedF13App = (deps: {
       authGuard: deps.authGuard,
       repository: repositories.f13,
       allowedOrigins: deps.allowedOrigins,
+      queue: deps.queue,
       getSigningSecret: deps.getSigningSecret,
     }),
   );
@@ -38,6 +41,7 @@ export const createLiveF13Route = (envSource: Record<string, string | undefined>
   return createIsolatedF13App({
     authGuard,
     prismaClient,
+    queue: queueConfig(envSource),
     allowedOrigins: (envSource.DOCUMENSO_WEBHOOK_ORIGINS ?? '').split(',').map((value) => value.trim()),
     getSigningSecret: () => resolveValidatedSigningSecret(envSource),
   });
