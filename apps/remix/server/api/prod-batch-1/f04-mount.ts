@@ -4,6 +4,7 @@ import {
   type Batch1PrismaClientLike,
   createBatch1PrismaRepositories,
 } from '../../../../../core/prod-batch-1/prisma_repositories';
+import { bindEnvelope } from '../../../../../core/prod-foundation/envelope-binding';
 import { tenantFeatureGuard } from '../../../../../core/prod-foundation/feature-access';
 import type { ProdAuthGuard } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { createLiveDocumensoAuthGuard } from '../prod-auth-guard';
@@ -11,6 +12,7 @@ import { createF04EmbeddedSdkRoute } from './f04-embedded-sdk';
 
 export const createIsolatedF04App = (deps: {
   authGuard: ProdAuthGuard;
+  enforceEnvelope?: boolean;
   prismaClient: Batch1PrismaClientLike;
   getSigningSecret: () => string;
 }): Hono => {
@@ -21,7 +23,9 @@ export const createIsolatedF04App = (deps: {
     '/',
     createF04EmbeddedSdkRoute({
       authGuard: deps.authGuard,
-      repository: repositories.f04,
+      repository: deps.enforceEnvelope
+        ? bindEnvelope(app, 'R33-F04', deps.authGuard, repositories.f04)
+        : repositories.f04,
       getSigningSecret: deps.getSigningSecret,
     }),
   );
@@ -36,6 +40,7 @@ export const createLiveF04Route = (envSource: Record<string, string | undefined>
   return createIsolatedF04App({
     authGuard,
     prismaClient,
+    enforceEnvelope: true,
     getSigningSecret: () => envSource.DOCUMENSO_EMBED_SIGNING_KEY ?? '',
   });
 };

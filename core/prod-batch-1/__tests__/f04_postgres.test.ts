@@ -26,6 +26,39 @@ verifyStudioFeature(
       app.request(`${path}/${id}/verify`, { method: 'POST', headers, body: JSON.stringify({ token, origin }) });
     expect((await check('https://wrong.example')).status).toBe(403);
     expect((await check('https://app.acme.example')).status).toBe(200);
+    const documentId = String((stored.payload_json as { documentId: string }).documentId);
+    const recipient = await prisma.recipient.findFirstOrThrow({ where: { envelopeId: documentId } });
+    for (const data of [
+      { sendStatus: 'NOT_SENT' as const },
+      { expiresAt: new Date(0) },
+      { signingStatus: 'SIGNED' as const },
+      { documentDeletedAt: new Date() },
+    ]) {
+      await prisma.recipient.update({ where: { id: recipient.id }, data });
+      try {
+        expect((await check('https://app.acme.example')).status).toBe(403);
+      } finally {
+        await prisma.recipient.update({
+          where: { id: recipient.id },
+          data: {
+            sendStatus: recipient.sendStatus,
+            expiresAt: null,
+            signingStatus: recipient.signingStatus,
+            documentDeletedAt: null,
+          },
+        });
+      }
+    }
+    expect(
+      (
+        await app.request(`${path}/${id}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ status: 'COMPLETED', expectedVersion: 1 }),
+        })
+      ).status,
+    ).toBe(404);
+    expect((await check('https://app.acme.example')).status).toBe(200);
     return async () => {
       expect((await check('https://app.acme.example')).status).toBe(403);
     };
