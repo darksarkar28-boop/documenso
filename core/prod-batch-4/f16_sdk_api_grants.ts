@@ -1,7 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
-
 import type { FeatureStateRepository, FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import {
   type AuditTransition,
@@ -18,6 +17,7 @@ import {
   verifyAuditChain,
 } from '../prod-batch-1/shared_primitives';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
+import { SDK_SCHEMA_SHA256, SDK_VERSION } from './f16_contract';
 
 export const F16_FEATURE_CODE = 'R33-F16';
 export const F16_EVENT_TYPE = 'com.signet.r33.frozen_v1_0_openapi_grpc_typed_client_sdks.v1';
@@ -25,17 +25,17 @@ export const F16_EVENT_TYPE = 'com.signet.r33.frozen_v1_0_openapi_grpc_typed_cli
 export const f16CreateSchema = z.object({
   grantName: z.string().min(1).max(128),
   sdkLanguage: z.enum(['typescript', 'python', 'go', 'java']),
-  apiVersion: z.string().min(1).max(32).default('1.0.0'),
-  scopes: z.array(z.string().min(1).max(128)).min(1).max(20),
+  apiVersion: z.literal(SDK_VERSION).default(SDK_VERSION),
+  scopes: z.array(z.literal('contract:read')).length(1),
   rateLimitPerMin: z.number().int().min(10).max(10000).default(600),
-  openApiSchemaSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  openApiSchemaSha256: z.literal(SDK_SCHEMA_SHA256).default(SDK_SCHEMA_SHA256),
   expiresInDays: z.number().int().min(1).max(365).default(90),
 });
 
 export const f16UpdateSchema = z.object({
   expectedVersion: z.number().int().positive(),
   status: z.enum(['ACTIVE', 'ROTATING', 'SUSPENDED', 'REVOKED']),
-  scopes: z.array(z.string().min(1).max(128)).min(1).max(20).optional(),
+  scopes: z.array(z.literal('contract:read')).length(1).optional(),
   note: z.string().max(512).optional(),
 });
 
@@ -99,6 +99,10 @@ export const checkSdkCredential = (record: FeatureStateRow, key: string, scope: 
   const state = record.payload_json as F16PayloadState;
   if (
     !/^sdk_[a-zA-Z0-9_-]{43}$/.test(key) ||
+    state.apiVersion !== SDK_VERSION ||
+    state.openApiSchemaSha256 !== SDK_SCHEMA_SHA256 ||
+    !Array.isArray(state.scopes) ||
+    state.contractFingerprint !== computeFrozenContractFingerprint(SDK_VERSION, SDK_SCHEMA_SHA256, state.scopes) ||
     !state.keyDigest ||
     !/^[a-f0-9]{64}$/.test(state.keyDigest) ||
     record.deleted_at ||
@@ -328,6 +332,34 @@ export const createF16SdkApiGrantsService = (deps: {
     }
 
     const prevPayload = existing.payload_json as F16PayloadState;
+    if (existing.status === 'REVOKED') {
+      return {
+        ok: false,
+        status: 409,
+        code: 'GRANT_REVOKED',
+        message: 'Revocation is permanent. Issue a new grant.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+    if (
+      (input.status === 'ROTATING' || input.status === 'ACTIVE') &&
+      ((input.status === 'ROTATING' && existing.status !== 'ACTIVE') ||
+        !(Date.parse(prevPayload.expiresAt) > Date.now()) ||
+        !prevPayload.keyDigest ||
+        prevPayload.apiVersion !== SDK_VERSION ||
+        prevPayload.openApiSchemaSha256 !== SDK_SCHEMA_SHA256)
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'GRANT_UNAVAILABLE',
+        message: 'Rotation requires an active grant. Only unexpired grants with a current contract can be activated.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+    // Rotation issues the new credential in the same versioned write. It must
+    // be usable immediately without a second activation request.
+    const nextStatus = input.status === 'ROTATING' ? 'ACTIVE' : input.status;
     const nextScopes = input.scopes ? [...new Set(input.scopes)].sort() : prevPayload.scopes;
     const nextFingerprint = input.scopes
       ? computeFrozenContractFingerprint(prevPayload.apiVersion, prevPayload.openApiSchemaSha256, nextScopes)
@@ -345,7 +377,7 @@ export const createF16SdkApiGrantsService = (deps: {
     const prevChain = Array.isArray(prevPayload.auditChain) ? prevPayload.auditChain : [];
     const nextChain = appendAuditTransition(prevChain, {
       fromStatus: existing.status,
-      toStatus: input.status,
+      toStatus: nextStatus,
       actorId: principal.actorId,
       payloadHash,
     });
@@ -359,7 +391,7 @@ export const createF16SdkApiGrantsService = (deps: {
         tenantId: principal.tenantId,
         actorId: principal.actorId,
         fromStatus: existing.status,
-        toStatus: input.status,
+        toStatus: nextStatus,
         version: input.expectedVersion + 1,
         contractFingerprint: nextFingerprint,
         grantSignatureHex: nextSignatureHex,
@@ -383,7 +415,7 @@ export const createF16SdkApiGrantsService = (deps: {
       tenantId: principal.tenantId,
       id,
       expectedVersion: input.expectedVersion,
-      status: input.status,
+      status: nextStatus,
       payloadJson: nextPayload as unknown as Record<string, unknown>,
       auditChecksum: nextAuditChecksum,
     });

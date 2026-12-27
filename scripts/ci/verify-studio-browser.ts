@@ -169,17 +169,34 @@ const run = async () => {
           ]);
           expect(response.status()).toBe(status);
         };
+        if (id === 'R33-F16') {
+          await page.getByLabel('Grant name').fill('Release client');
+          await page.getByLabel('Client language').selectOption('python');
+          await page.getByLabel('Expires in days').fill('7');
+        }
         await mutation('POST', definition.apiPath, `Create ${id} Record`, 201);
         await expect(page.getByText('v1', { exact: true })).toBeVisible();
+        if (id === 'R33-F16') {
+          await expect(page.locator('#issued-credential')).toHaveValue(/^sdk_[A-Za-z0-9_-]{43}$/);
+        }
         await page.reload();
+        if (id === 'R33-F16') {
+          await expect(page.locator('#issued-credential')).toHaveCount(0);
+        }
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         await page.getByRole('button', { name: 'Watch progress' }).click();
         const progress = page.getByRole('complementary', { name: 'Live progress' });
         await expect(progress).toContainText('Version 1 ·');
         await page.getByRole('button', { name: 'Update', exact: true }).click();
+        if (id === 'R33-F16') {
+          await expect(page.getByLabel('Grant action')).toHaveValue('ROTATING');
+        }
         await mutation('PATCH', definition.aliasPath, 'Apply Patch', 200);
         await expect(page.getByText('v2', { exact: true })).toBeVisible();
         await expect(progress).toContainText('Version 2 ·');
+        if (id === 'R33-F16') {
+          await expect(page.locator('#issued-credential')).toHaveValue(/^sdk_[A-Za-z0-9_-]{43}$/);
+        }
         await mutation('DELETE', definition.aliasPath, 'Soft Delete', 200);
         await expect(page.getByRole('button', { name: 'Soft Delete' })).toHaveCount(0);
         await expect(progress).toHaveCount(0);
