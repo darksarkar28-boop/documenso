@@ -4,6 +4,7 @@ import {
   type Batch1PrismaClientLike,
   createBatch1PrismaRepositories,
 } from '../../../../../core/prod-batch-1/prisma_repositories';
+import { bindEnvelope } from '../../../../../core/prod-foundation/envelope-binding';
 import { tenantFeatureGuard } from '../../../../../core/prod-foundation/feature-access';
 import type { ProdAuthGuard } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { createLiveDocumensoAuthGuard } from '../prod-auth-guard';
@@ -11,6 +12,7 @@ import { createF03AutoFieldsRoute } from './f03-auto-fields';
 
 export const createIsolatedF03App = (deps: {
   authGuard: ProdAuthGuard;
+  enforceEnvelope?: boolean;
   prismaClient: Batch1PrismaClientLike;
 }): Hono => {
   const repositories = createBatch1PrismaRepositories(deps.prismaClient);
@@ -20,7 +22,9 @@ export const createIsolatedF03App = (deps: {
     '/',
     createF03AutoFieldsRoute({
       authGuard: deps.authGuard,
-      repository: repositories.f03,
+      repository: deps.enforceEnvelope
+        ? bindEnvelope(app, 'R33-F03', deps.authGuard, repositories.f03)
+        : repositories.f03,
     }),
   );
 
@@ -34,5 +38,6 @@ export const createLiveF03Route = (envSource: Record<string, string | undefined>
   return createIsolatedF03App({
     authGuard,
     prismaClient,
+    enforceEnvelope: true,
   });
 };
