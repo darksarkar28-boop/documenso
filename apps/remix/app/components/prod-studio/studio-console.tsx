@@ -1,6 +1,7 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StudioFeature } from './features';
+import { OcrImport } from './ocr-import';
 import { StudioProgress } from './studio-progress';
 import {
   buildStudioRequestInit,
@@ -404,6 +405,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           </div>
         </div>
 
+        {activeFeature.id === 'R33-F03' && <OcrImport source={createPayloadText} onApply={setCreatePayloadText} />}
         <textarea
           aria-label="Create JSON payload"
           rows={6}

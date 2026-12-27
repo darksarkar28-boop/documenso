@@ -120,6 +120,9 @@ jobs:
       - name: Lint and format check (Biome)
         run: npm run lint
 
+      - name: Verify Studio settings in strict Remix dev and start tasks
+        run: node_modules/.bin/turbo --version && PATH="$PWD/node_modules/.bin:$PATH" node scripts/ci/verify-studio-runtime.mjs
+
       - name: Validate Prisma schema
         run: |
           npm run with:env -- npm exec --workspace @documenso/prisma -- prisma validate
