@@ -1,0 +1,20 @@
+name: Set up human review labels
+on:
+  push:
+    branches: ['integration/studio-ten-20261227']
+    paths: ['.github/workflows/studio-review-labels.yml']
+permissions:
+  issues: write
+jobs:
+  labels:
+    if: github.repository == 'darksarkar28-boop/documenso' && github.event.before == '1ae40348f062d5166e1570c27ef88c73c32af49d'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Create the two review labels without checking out any code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: darksarkar28-boop/documenso
+        run: |
+          gh label create merge-ready --color 0E8A16 --description 'Feature-complete, CI-green, conflict-free, ready for human merge' --force
+          gh label create needs-human-input --color D4C5F9 --description 'Waiting on a specific external resource or maintainer decision' --force
