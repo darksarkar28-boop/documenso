@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
+import type { VerifyArchive } from '../../../../../core/prod-batch-4/f17_archive';
 import {
   createF17StoragePartitionsService,
   F17_FEATURE_CODE,
@@ -16,10 +17,12 @@ export const F17_ROADMAP_ALIAS_PATH = '/documenso/postgres-object-store-partitio
 export const createF17StoragePartitionsRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
+  verifyArchive?: VerifyArchive;
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF17StoragePartitionsService({
     repository: deps.repository,
+    verifyArchive: deps.verifyArchive,
     getSigningSecret: deps.getSigningSecret,
   });
 

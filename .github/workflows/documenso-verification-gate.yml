@@ -134,6 +134,11 @@ jobs:
           npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
 
+      - name: Restore partitioned PostgreSQL fixtures into a separate database
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/studio-recovery.ts --disposable "$POSTGRES_CONTAINER"
+
       - name: Validate mounted Studio features on disposable PostgreSQL
         env:
           CI: 'true'

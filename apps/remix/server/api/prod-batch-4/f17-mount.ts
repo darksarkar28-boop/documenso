@@ -1,5 +1,6 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
+import { createArchiveVerifier, type VerifyArchive } from '../../../../../core/prod-batch-4/f17_archive';
 import {
   type Batch4PrismaClientLike,
   createBatch4PrismaRepositories,
@@ -12,6 +13,7 @@ import { createF17StoragePartitionsRoute } from './f17-storage-partitions';
 export const createIsolatedF17App = (deps: {
   authGuard: ProdAuthGuard;
   prismaClient: Batch4PrismaClientLike;
+  verifyArchive?: VerifyArchive;
   getSigningSecret: () => string;
 }): Hono => {
   const repositories = createBatch4PrismaRepositories(deps.prismaClient);
@@ -22,6 +24,7 @@ export const createIsolatedF17App = (deps: {
     createF17StoragePartitionsRoute({
       authGuard: deps.authGuard,
       repository: repositories.f17,
+      verifyArchive: deps.verifyArchive,
       getSigningSecret: deps.getSigningSecret,
     }),
   );
@@ -36,6 +39,7 @@ export const createLiveF17Route = (envSource: Record<string, string | undefined>
   return createIsolatedF17App({
     authGuard,
     prismaClient,
+    verifyArchive: createArchiveVerifier(envSource),
     getSigningSecret: () => resolveValidatedSigningSecret(envSource),
   });
 };

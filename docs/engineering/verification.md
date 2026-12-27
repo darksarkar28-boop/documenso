@@ -155,3 +155,19 @@ Choose **Watch progress** on one row. The console subscribes to `GET /:id/events
 A transition carries only feature, record ID, version, status and checksum. A malformed cursor returns 400, an unavailable record returns 404 and a cursor ahead of the record or a damaged chain returns 409. Stop and reload after a conflict. Deletion ends the subscription. This feed reads the committed audit chain and does not deliver external webhooks. Load-test concurrent subscriptions against the target database pool before widening rollout.
 
 To roll back, remove the organisation or feature from both configurations and restart the app. Keep the audit chain, usage and tombstones. No schema change or backfill is needed for this routing layer. Document additional secrets, data migrations, recovery steps, pending integration work and evidence on each PR. Keep #1, #2, #11 and #85 open.
+
+## Storage recovery and archive verification (R33-F17)
+
+In a disposable development cluster use PostgreSQL 15 client programs on PATH and a loopback database on port 54320 with a test-only `documenso` role allowed to create databases. Run the following command after dependency installation.
+
+```sh
+node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/studio-recovery.ts --disposable
+```
+
+The workflow uses the PostgreSQL service container's own tools. The drill creates two databases with random names, populates partitioned fixtures using the production placement helper and snapshots the first into memory. It tests authenticated encryption with a disposable key, rejects a damaged authentication tag, restores to the second database and compares every row including its partition. A later source update must be absent. It removes only databases that this invocation successfully created. Use CI timings for the fixture only. A production-sized restore, WAL replay and provider recovery exercise remain separate.
+
+Use `DOCUMENSO_BACKUP_BUCKET`, `DOCUMENSO_BACKUP_OWNER` (12-digit account ID), `DOCUMENSO_BACKUP_REGION` and `DOCUMENSO_BACKUP_KMS_KEY_ARN` to bind an S3 archive verifier to one deployment. The deployment identity must be able to read object metadata, retention and the KMS-protected checksum. Keep credentials in the platform's credential provider. No storage credential or network endpoint belongs in a Studio request.
+
+The external backup producer should write a versioned object at `<objectStorePrefix><tableName>/<recordId>/<lowercase-sha256>.dump` in the configured bucket. Use a full-object SHA-256 checksum, the configured KMS key and compliance retention covering at least the requested duration from upload. The archive transition issues a metadata request, checks the owner, object size, checksum, encryption, retention and version, then binds the receipt to the audit transition. It never uploads, deletes or rewrites a remote object. A missing checksum or rejected policy leaves the record unchanged. An unavailable verifier returns 503. Removal of the configuration blocks new archives and preserves prior receipts.
+
+The Studio table distinguishes requested retention from verified object metadata. An archive receipt is evidence about the object at verification time. It cannot establish the contents of a database restore or ongoing point-in-time recovery coverage.

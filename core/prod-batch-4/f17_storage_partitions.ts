@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
-
 import type { FeatureStateRepository, FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import {
   type AuditTransition,
@@ -16,6 +15,7 @@ import {
   verifyAuditChain,
 } from '../prod-batch-1/shared_primitives';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
+import type { ArchiveReceipt, VerifyArchive } from './f17_archive';
 
 export const F17_FEATURE_CODE = 'R33-F17';
 export const F17_EVENT_TYPE = 'com.signet.r33.postgres_object_store_partitioning_backup.v1';
@@ -62,6 +62,7 @@ export type F17PayloadState = {
   objectStorePrefix: string;
   backupManifestSignatureHex: string;
   backupChecksumHex?: string;
+  archiveReceipt?: ArchiveReceipt;
   note?: string;
   auditChain: AuditTransition[];
   latestEvent: CloudEventEnvelope<Record<string, unknown>>;
@@ -111,6 +112,7 @@ export const computeTenantShardPartition = (
 
 export const createF17StoragePartitionsService = (deps: {
   repository: FeatureStateRepository;
+  verifyArchive?: VerifyArchive;
   getSigningSecret: () => string;
   resilience?: ReturnType<typeof createTenantResilienceController>;
 }) => {
@@ -318,25 +320,83 @@ export const createF17StoragePartitionsService = (deps: {
     }
 
     const prevPayload = existing.payload_json as F17PayloadState;
-    if (input.status === 'ARCHIVED' && !(input.backupChecksumHex ?? prevPayload.backupChecksumHex)) {
+    if (existing.version !== input.expectedVersion || existing.status === 'ARCHIVED') {
       return {
         ok: false,
         status: 409,
-        code: 'MISSING_BACKUP_CHECKSUM',
-        message: 'A backup checksum is required before archiving.',
+        code: 'VERSION_CONFLICT',
+        message: 'Refresh the partition before changing its state.',
         latencyMs: measureServerLatencyMs(startMark),
       };
+    }
+    const nextBackupChecksumHex = input.backupChecksumHex ?? prevPayload.backupChecksumHex;
+    let archiveReceipt: ArchiveReceipt | null = null;
+    if (input.status === 'ARCHIVED') {
+      if (!nextBackupChecksumHex) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'MISSING_BACKUP_CHECKSUM',
+          message: 'A backup checksum is required before archiving.',
+          latencyMs: measureServerLatencyMs(startMark),
+        };
+      }
+      const coordinates = f17CreateSchema.safeParse(prevPayload);
+      if (!coordinates.success || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'INVALID_PARTITION',
+          message: 'Refresh the storage catalog entry.',
+          latencyMs: measureServerLatencyMs(startMark),
+        };
+      }
+      const { tableName, timeBucketIsoMonth, shardCount, backupRetentionDays, objectStoreBucket } = coordinates.data;
+      const { objectStorePrefix } = computeTenantShardPartition(principal.tenantId, shardCount, timeBucketIsoMonth);
+      const objectKey = `${objectStorePrefix}${tableName}/${id}/${nextBackupChecksumHex}.dump`;
+      if (!deps.verifyArchive) {
+        return {
+          ok: false,
+          status: 503,
+          code: 'ARCHIVE_VERIFIER_UNAVAILABLE',
+          message: 'Configure backup verification before archiving.',
+          latencyMs: measureServerLatencyMs(startMark),
+        };
+      }
+      try {
+        archiveReceipt = await deps.verifyArchive({
+          bucket: objectStoreBucket,
+          objectKey,
+          days: backupRetentionDays,
+          checksum: nextBackupChecksumHex,
+        });
+      } catch {
+        return {
+          ok: false,
+          status: 503,
+          code: 'ARCHIVE_VERIFICATION_FAILED',
+          message: 'The backup provider could not verify this object.',
+          latencyMs: measureServerLatencyMs(startMark),
+        };
+      }
+      if (!archiveReceipt) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'ARCHIVE_POLICY_FAILED',
+          message: 'The backup does not satisfy the configured archive policy.',
+          latencyMs: measureServerLatencyMs(startMark),
+        };
+      }
     }
     const prevChain = Array.isArray(prevPayload.auditChain) ? prevPayload.auditChain : [];
     const nextChain = appendAuditTransition(prevChain, {
       fromStatus: existing.status,
       toStatus: input.status,
       actorId: principal.actorId,
-      payloadHash: computePayloadHash(input),
+      payloadHash: computePayloadHash(archiveReceipt ? { input, archiveReceipt } : input),
     });
     const nextAuditChecksum = nextChain[nextChain.length - 1]?.auditChecksum ?? existing.audit_checksum;
-    const nextBackupChecksumHex = input.backupChecksumHex ?? prevPayload.backupChecksumHex;
-
     const backupManifestSignatureHex = hmacSha256Hex(
       `${principal.tenantId}:${prevPayload.tableName}:${prevPayload.partitionName}:${input.status}:${nextBackupChecksumHex ?? ''}:${nextAuditChecksum}`,
       deps.getSigningSecret(),
@@ -360,6 +420,7 @@ export const createF17StoragePartitionsService = (deps: {
 
     const nextPayload: F17PayloadState = {
       ...prevPayload,
+      ...(archiveReceipt ? { archiveReceipt } : {}),
       backupChecksumHex: nextBackupChecksumHex,
       backupManifestSignatureHex,
       note: input.note ?? prevPayload.note,

@@ -172,6 +172,12 @@ const run = async () => {
         await mutation('POST', definition.apiPath, `Create ${id} Record`, 201);
         await expect(page.getByText('v1', { exact: true })).toBeVisible();
         await page.reload();
+        if (id === 'R33-F17') {
+          const catalog = page.getByRole('region', { name: 'Storage catalog' });
+          await expect(catalog).toContainText('No verified archive');
+          await expect(catalog).toContainText('365 days requested');
+          await expect(catalog).toContainText('envelopes');
+        }
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         await page.getByRole('button', { name: 'Watch progress' }).click();
         const progress = page.getByRole('complementary', { name: 'Live progress' });
