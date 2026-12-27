@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BenchmarkForm, LatencyReports } from './benchmark-panel';
 import type { StudioFeature } from './features';
 import { QualitySummary } from './quality-summary';
-import { SdkGrantFields } from './sdk-grant-fields';
+import { SdkGrantAction, SdkGrantFields } from './sdk-grant-fields';
 import { ServiceHealth } from './service-health';
 import { StorageSummary } from './storage-summary';
 import { StudioProgress } from './studio-progress';
