@@ -25,7 +25,14 @@ verifyStudioFeature(
     const check = (origin: string) =>
       app.request(`${path}/${id}/verify`, { method: 'POST', headers, body: JSON.stringify({ token, origin }) });
     expect((await check('https://wrong.example')).status).toBe(403);
-    expect((await check('https://app.acme.example')).status).toBe(200);
+    const confirmed = await check('https://app.acme.example');
+    expect(confirmed.status).toBe(200);
+    expect(await confirmed.json()).toMatchObject({
+      parentOrigin: 'https://app.acme.example',
+      status: 'PENDING',
+      documentId: expect.any(String),
+      expiresAt: expect.any(Number),
+    });
     const documentId = String((stored.payload_json as { documentId: string }).documentId);
     const recipient = await prisma.recipient.findFirstOrThrow({ where: { envelopeId: documentId } });
     for (const data of [

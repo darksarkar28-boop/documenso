@@ -79,7 +79,13 @@ export const createF04EmbeddedSdkRoute = (deps: {
     if (!row || row.status !== result.claims.sessionStatus || payload?.tokenDigest !== sha256Hex(token)) {
       return c.json({ error: 'SESSION_INACTIVE' }, 403);
     }
-    return c.json({ scope: result.claims.scope, documentId: result.claims.documentId, expiresAt: result.claims.exp });
+    return c.json({
+      parentOrigin: origin,
+      status: row.status,
+      scope: result.claims.scope,
+      documentId: result.claims.documentId,
+      expiresAt: result.claims.exp,
+    });
   });
 
   featureRouter.post('/', async (c) => {
