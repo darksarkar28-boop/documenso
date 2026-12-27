@@ -51,6 +51,7 @@ export const f06CreateSchema = z.object({
 });
 
 export const f06UpdateSchema = z.object({
+  applyToDraft: z.literal(true).optional(),
   expectedVersion: z.number().int().positive(),
   status: z.enum(['PLANNED', 'EVALUATED', 'LOCKED', 'ARCHIVED']),
   fieldValues: z
@@ -70,6 +71,7 @@ export type F06EvaluatedField = {
 };
 
 export type F06PayloadState = {
+  appliedToDraft?: boolean;
   templateId: string;
   documentId: string;
   fieldValues: F06CreateInput['fieldValues'];
@@ -275,7 +277,14 @@ export const computeReciprocalRankFusion = (
     .sort((a, b) => b.rrfScore - a.rrfScore || a.fieldKey.localeCompare(b.fieldKey));
 };
 
+export type DraftWriter = (
+  change: Parameters<FeatureStateRepository['updateWithOptimisticLock']>[0],
+  actorId: string,
+) => Promise<
+  Awaited<ReturnType<FeatureStateRepository['updateWithOptimisticLock']>> | { ok: false; reason: 'INELIGIBLE_DRAFT' }
+>;
 export const createF06DynamicFieldsService = (deps: {
+  apply?: DraftWriter;
   repository: FeatureStateRepository;
   getSigningSecret: () => string;
   resilience?: ReturnType<typeof createTenantResilienceController>;
@@ -489,6 +498,22 @@ export const createF06DynamicFieldsService = (deps: {
     }
 
     const prevPayload = existing.payload_json as F06PayloadState;
+    if (
+      prevPayload.appliedToDraft ||
+      (input.applyToDraft &&
+        (!deps.apply ||
+          existing.status !== 'EVALUATED' ||
+          input.status !== 'LOCKED' ||
+          input.fieldValues !== undefined))
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'INVALID_APPLY',
+        message: 'Apply an evaluated plan without changing its values. Applied plans are immutable.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
     const nextFieldValues = input.fieldValues
       ? { ...prevPayload.fieldValues, ...input.fieldValues }
       : prevPayload.fieldValues;
@@ -534,6 +559,7 @@ export const createF06DynamicFieldsService = (deps: {
 
     const nextPayload: F06PayloadState = {
       ...prevPayload,
+      ...(input.applyToDraft ? { appliedToDraft: true } : {}),
       fieldValues: nextFieldValues,
       evaluatedFields,
       predicatePushdownCount,
@@ -542,15 +568,28 @@ export const createF06DynamicFieldsService = (deps: {
       latestEvent: event,
     };
 
-    const updated = await deps.repository.updateWithOptimisticLock({
+    const change = {
       tenantId: principal.tenantId,
       id,
       expectedVersion: input.expectedVersion,
       status: input.status,
       payloadJson: nextPayload as unknown as Record<string, unknown>,
       auditChecksum: nextAuditChecksum,
-    });
-
+    };
+    const updated =
+      input.applyToDraft && deps.apply
+        ? await deps.apply(change, principal.actorId)
+        : await deps.repository.updateWithOptimisticLock(change);
+    if (!updated.ok && updated.reason === 'INELIGIBLE_DRAFT') {
+      return {
+        ok: false,
+        status: 409,
+        code: updated.reason,
+        message:
+          'Match each visible output to one empty read-only number field in the owned draft. Check field limits and remove hidden targets.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
     if (!updated.ok) {
       return {
         ok: false,

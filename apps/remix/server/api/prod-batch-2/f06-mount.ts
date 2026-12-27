@@ -8,6 +8,7 @@ import { bindEnvelope } from '../../../../../core/prod-foundation/envelope-bindi
 import { tenantFeatureGuard } from '../../../../../core/prod-foundation/feature-access';
 import type { ProdAuthGuard } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { createLiveDocumensoAuthGuard, resolveValidatedSigningSecret } from '../prod-auth-guard';
+import { applyToDraft } from './f06-apply';
 import { createF06DynamicFieldsRoute } from './f06-dynamic-fields';
 
 export const createIsolatedF06App = (deps: {
@@ -22,6 +23,7 @@ export const createIsolatedF06App = (deps: {
   app.route(
     '/',
     createF06DynamicFieldsRoute({
+      apply: deps.enforceEnvelope ? applyToDraft : undefined,
       authGuard: deps.authGuard,
       repository: deps.enforceEnvelope
         ? bindEnvelope(app, 'R33-F06', deps.authGuard, repositories.f06)

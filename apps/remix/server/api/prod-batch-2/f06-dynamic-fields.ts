@@ -3,6 +3,8 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import {
   createF06DynamicFieldsService,
+  type DraftWriter,
+  type F06PayloadState,
   f06CreateSchema,
   f06UpdateSchema,
 } from '../../../../../core/prod-batch-2/f06_dynamic_fields';
@@ -14,10 +16,12 @@ export const F06_ROADMAP_ALIAS_PATH = '/documenso/dynamic-conditional-calculated
 
 export const createF06DynamicFieldsRoute = (deps: {
   authGuard: ProdAuthGuard;
+  apply?: DraftWriter;
   repository: FeatureStateRepository;
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF06DynamicFieldsService({
+    apply: deps.apply,
     repository: deps.repository,
     getSigningSecret: deps.getSigningSecret,
   });
@@ -120,7 +124,13 @@ export const createF06DynamicFieldsRoute = (deps: {
       return c.json(
         {
           feature: 'R33-F06',
-          items: result.data.items,
+          items: result.data.items.map((row) => {
+            const payload = row.payload_json as F06PayloadState;
+            return {
+              ...row,
+              payload: { evaluatedFields: payload.evaluatedFields, appliedToDraft: payload.appliedToDraft },
+            };
+          }),
           latencyMs: result.latencyMs,
         },
         200 as ContentfulStatusCode,
