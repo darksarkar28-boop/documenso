@@ -61,12 +61,22 @@ export function r38Provider(env: Record<string, string | undefined>): PlacementP
       }
       const chunks: Uint8Array[] = [];
       let count = 0;
-      for await (const chunk of res.body) {
-        count += chunk.length;
-        if (count > 65536) {
-          throw new Error('R38 response exceeds limit');
+      const reader = res.body.getReader();
+      try {
+        for (;;) {
+          const { value: chunk, done } = await reader.read();
+          if (done) {
+            break;
+          }
+          count += chunk.length;
+          if (count > 65536) {
+            await reader.cancel();
+            throw new Error('R38 response exceeds limit');
+          }
+          chunks.push(chunk);
         }
-        chunks.push(chunk);
+      } finally {
+        reader.releaseLock();
       }
       const value = result.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       if (
