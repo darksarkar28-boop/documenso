@@ -348,7 +348,9 @@ test.describe('documents table', () => {
 
     // Click the actions dropdown for the document row.
     await waitForHydration(page, '[data-testid="document-table-action-btn"]');
-    const row = page.getByRole('row').filter({ has: page.getByText(title, { exact: true }) });
+    // Radix hides the table from assistive technologies while the menu is
+    // open. Keep the same row addressable when checking the trigger state.
+    const row = page.getByRole('row', { includeHidden: true }).filter({ has: page.getByText(title, { exact: true }) });
     const actions = row.getByTestId('document-table-action-btn');
     await expect(actions).toHaveCount(1);
     await expect(async () => {
