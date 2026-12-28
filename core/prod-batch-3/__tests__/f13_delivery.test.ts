@@ -14,6 +14,7 @@ import { signProdBearerToken } from '../../prod-foundation/prod_auth_guard';
 import { postgresTenantPolicy, protectProductionMutations } from '../../prod-foundation/tenant-policy';
 import { dispatchNext } from '../f13_delivery';
 import { type postApproved, postResolved, selectPublicAddress, verifyMessage } from '../f13_https';
+import { receiveR03 } from '../f13_receiver';
 
 it('rejects private, unsupported and mixed DNS answers before dialing', () => {
   expect(selectPublicAddress(['93.184.216.34'])).toBe('93.184.216.34');
@@ -122,7 +123,22 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
         signature: String(req.headers['x-documenso-signature']).slice(3),
       };
       const key = env.DOCUMENSO_CLOUDEVENT_KEY_receipt;
+      const receipt = await receiveR03(
+        new Request(route.targetWebhookUrl, {
+          method: 'POST',
+          body,
+          headers: {
+            'content-type': String(req.headers['content-type']),
+            'idempotency-key': eventId,
+            'x-documenso-timestamp': message.timestamp,
+            'x-documenso-signature': String(req.headers['x-documenso-signature']),
+          },
+        }),
+        { ...route, key },
+        { commit: () => Promise.resolve('accepted' as const) },
+      );
       const valid =
+        receipt === 204 &&
         verifyMessage(message, key) &&
         !verifyMessage({ ...message, body: `${body} ` }, key) &&
         !verifyMessage({ ...message, timestamp: '1000000000' }, key);

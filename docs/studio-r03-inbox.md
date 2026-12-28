@@ -1,0 +1,9 @@
+# R03 workflow delivery
+
+Configure the server and dedicated worker with `DOCUMENSO_PROD_FEATURES=R33-F13`, `DOCUMENSO_PROD_TENANTS_R33_F13`, `DOCUMENSO_CLOUDEVENT_DELIVERY=enabled`, an HTTPS origin allowlist in `DOCUMENSO_WEBHOOK_ORIGINS`, and `DOCUMENSO_CLOUDEVENT_ROUTES` as a JSON array of objects with id, tenantId, workflowId and targetWebhookUrl. Choose an alphanumeric subscription ID suitable for an environment variable suffix. Configure a separate random `DOCUMENSO_CLOUDEVENT_QUEUE_SECRET` on both services. The worker and the matching receiver share `DOCUMENSO_CLOUDEVENT_KEY_<id>` per subscription. Use independent secrets with at least 32 random bytes. Keep delivery keys out of the Remix app.
+
+Set queueDelivery to true on create. Run `node --import tsx scripts/workers/studio-cloudevents.ts --once` for a single sweep or omit the flag for a continuous worker. The stored, sealed event survives retries and operator replay. Never generate a new message ID on retry.
+
+Map each receiving path to one trusted ReceiverRoute. Pass the original POST Request, route and a WorkflowInbox to receiveR03. Forward its status without redirects. Cap requests at 1 MiB and configure a read deadline. In one database transaction, insert a unique (source, id), store the authenticated raw body and enqueue the workflow. On collision compare the original bytes and reject a mismatch. Only return accepted or duplicate after commit. Retain receipts through the full replay horizon. The receiver permits five minutes of clock skew and an optional prior key with a fixed expiry in epoch milliseconds.
+
+Run the foundation Vitest suite on disposable PostgreSQL for loopback TLS delivery, receipt, retries, replay, isolation, rotation and a failed inbox.
