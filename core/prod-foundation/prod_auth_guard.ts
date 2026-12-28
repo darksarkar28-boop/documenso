@@ -1,5 +1,5 @@
 import { createHmac, webcrypto } from 'node:crypto';
-import { hashString } from '@documenso/lib/server-only/auth/hash';
+import { hashString, lookupApiToken } from '@documenso/lib/server-only/auth/hash';
 
 export type ProdRole = 'viewer' | 'member' | 'manager' | 'admin';
 
@@ -255,9 +255,8 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
       (rawApiKey || (bearerToken && !bearerToken.startsWith('v1.')))
     ) {
       const candidateKey = rawApiKey || bearerToken;
-      const record = /^api_[A-Za-z0-9_-]{16,128}$/.test(candidateKey)
-        ? await deps.findApiTokenByHash(hashApiTokenSha512(candidateKey))
-        : null;
+      const hash = await lookupApiToken(candidateKey);
+      const record = hash ? await deps.findApiTokenByHash(hash) : null;
 
       if (record) {
         const effectiveUser = record.user ?? record.team.organisation.owner;

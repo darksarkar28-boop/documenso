@@ -13,7 +13,7 @@ The OpenAPI file describes one read operation. The protobuf service exposes the 
 3. Call `GET /api/v2/documenso/sdk-api-grants/{id}/contract` with the grant ID, `Authorization: Bearer <key>` and `x-tenant-id` set to the issuing organisation ID. Compare the returned OpenAPI digest with SHA-256 of the exact bytes of `openapi.json`. The contract fingerprint additionally binds the version and scope.
 4. Respect `Retry-After` on HTTP 429. Both route aliases share one budget. Rotation retires the old key immediately, suspension is reversible and revocation is final. Issue a new grant if the old grant is expired or tied to an obsolete digest.
 
-CI verifies all four operation names, typechecks TypeScript, compiles Python, parses Go and emits the protobuf descriptor. Generated sources are temporary download artifacts. Test each client against a deployed service before publishing. Never reuse the frozen version for a breaking contract change.
+Run `node sdk/v1/build-openapi.mjs /tmp/management.json` with a fresh output path to compose the frozen discovery operation with Studio list, issue, fetch, rotate/update, revoke/delete and SSE operations. Use Studio bearer auth for management and the grant secret only for discovery. Use a streaming HTTP client for incremental event consumption. CI verifies all seven operation names for each language, typechecks TypeScript, compiles Python, parses Go and emits the protobuf descriptor. Generated sources are temporary download artifacts. Test each client against a deployed service before publishing. Never reuse the frozen version for a breaking contract change.
 
 ## Run TLS discovery
 

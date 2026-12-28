@@ -2,7 +2,7 @@ import { prisma } from '@documenso/prisma';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import { logger } from '../../utils/logger';
-import { hashString } from '../auth/hash';
+import { lookupApiToken } from '../auth/hash';
 import { assertOrganisationRatesAndLimits } from '../rate-limit/assert-organisation-rates-and-limits';
 
 const LAST_USED_AT_UPDATE_INTERVAL = 60_000; // 1 minute
@@ -19,7 +19,10 @@ type GetApiTokenByTokenOptions = {
 };
 
 export const getApiTokenByToken = async ({ token, bypassRateLimit = false }: GetApiTokenByTokenOptions) => {
-  const hashedToken = hashString(token);
+  const hashedToken = await lookupApiToken(token);
+  if (!hashedToken) {
+    throw new AppError(AppErrorCode.UNAUTHORIZED, { message: 'Invalid API token' });
+  }
 
   const apiToken = await prisma.apiToken.findFirst({
     where: {

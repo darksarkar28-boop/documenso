@@ -8,21 +8,25 @@ out="$RUNNER_TEMP/studio-grant-clients"
 mkdir -m 700 "$out"
 out=$(realpath "$out")
 cp sdk/v1/{openapi.json,contract.proto,README.md} "$out/"
+node sdk/v1/build-openapi.mjs "$out/management.json"
 protoc -I sdk/v1 --descriptor_set_out="$out/contract.pb" sdk/v1/contract.proto
 test -s "$out/contract.pb"
 
 for target in typescript-fetch python go java; do
   docker run --rm --network=none --user "$(id -u):$(id -g)" -e HOME=/tmp -e JAVA_TOOL_OPTIONS=-Duser.home=/tmp \
     -v "$PWD/sdk/v1:/spec:ro" -v "$out:/clients" openapitools/openapi-generator-cli:v7.17.0 \
-    generate -i /spec/openapi.json -g "$target" -o "/clients/$target" \
+    generate -i /clients/management.json -g "$target" -o "/clients/$target" \
     --additional-properties=hideGenerationTimestamp=true
 done
 
 # Check the operation in implementation sources, independently of generated docs.
-grep -rEq --include='*.ts' 'getGrantContract\(' "$out/typescript-fetch"
-grep -rEq --include='*.py' 'def get_grant_contract\(' "$out/python"
-grep -rEq --include='*.go' 'GetGrantContract\(' "$out/go"
-grep -rEq --include='*.java' 'getGrantContract\(' "$out/java"
+for operation in getGrantContract listGrants createGrant getGrant updateGrant deleteGrant watchGrant; do
+  python_name=$(printf '%s' "$operation" | sed -E 's/([A-Z])/_\L\1/g')
+  grep -rFq --include='*.ts' "$operation(" "$out/typescript-fetch"
+  grep -rFq --include='*.py' "def $python_name(" "$out/python"
+  grep -rFq --include='*.go' "${operation^}(" "$out/go"
+  grep -rFq --include='*.java' "$operation(" "$out/java"
+done
 PYTHONPYCACHEPREFIX="$RUNNER_TEMP/python-cache" python3 -m compileall -q "$out/python"
 find "$out/go" -name '*.go' -exec gofmt -l {} + >/dev/null
 cat >"$RUNNER_TEMP/client-check.json" <<'JSON'
