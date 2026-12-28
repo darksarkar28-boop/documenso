@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { prisma } from '@documenso/prisma';
+import { status } from '@grpc/grpc-js';
 import { Hono } from 'hono';
 import { expect, it } from 'vitest';
 import { createLiveDocumensoAuthGuard } from '../../../apps/remix/server/api/prod-auth-guard';
@@ -9,6 +10,7 @@ import { verifyStudioFeature } from '../../prod-foundation/feature-contract';
 import { signProdBearerToken } from '../../prod-foundation/prod_auth_guard';
 import { postgresTenantPolicy, protectProductionMutations } from '../../prod-foundation/tenant-policy';
 import { SDK_SCHEMA_SHA256, SDK_VERSION } from '../f16_contract';
+import { discoveryClient } from './discovery-client';
 
 verifyStudioFeature(
   'R33-F16',
@@ -27,6 +29,11 @@ verifyStudioFeature(
     expect((await access(key, 'unrelated')).status).toBe(401);
     expect((await access(`${key}a`, tenant)).status).toBe(401);
     const bucket = sdkGrantBucket(tenant, id);
+    const rpc = await discoveryClient({
+      DOCUMENSO_PROD_SIGNING_SECRET: randomBytes(48).toString('hex'),
+      DOCUMENSO_PROD_FEATURES: 'R33-F16',
+      DOCUMENSO_PROD_TENANTS_R33_F16: tenant,
+    });
     try {
       const burst = await Promise.all(
         Array.from({ length: 12 }, (_, index) =>
@@ -41,11 +48,13 @@ verifyStudioFeature(
       expect(
         burst.filter((response) => response.status === 429 && response.headers.get('Retry-After') === '60'),
       ).toHaveLength(3);
+      await expect(rpc.get(id, tenant, [key])).rejects.toMatchObject({ code: status.RESOURCE_EXHAUSTED });
       await prisma.$executeRaw`UPDATE documenso_prod_tenant_limits SET refilled_at=clock_timestamp()-interval '61 seconds' WHERE tenant_id=${bucket}`;
       const renewed = await access(key, tenant);
       expect(renewed.status).toBe(200);
       expect(renewed.headers.get('RateLimit-Remaining')).toBe('9');
     } finally {
+      rpc.close();
       await prisma.$executeRaw`DELETE FROM documenso_prod_tenant_limits WHERE tenant_id=${bucket}`;
     }
     return async () => {
@@ -89,6 +98,7 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
       headers: { ...headers, 'idempotency-key': randomUUID() },
       body: JSON.stringify({ grantName: 'rotation', sdkLanguage: 'go', scopes: ['contract:read'], ...extra }),
     });
+  const rpc = await discoveryClient(env);
   let bucket = '';
   try {
     for (const extra of [{ apiVersion: 'future' }, { openApiSchemaSha256: 'a'.repeat(64) }, { scopes: ['admin'] }]) {
@@ -109,7 +119,13 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
       app.request(path + '/' + id, { method: 'PATCH', headers, body: JSON.stringify({ expectedVersion, status }) });
     const contract = await access(first);
     expect(contract.status).toBe(200);
-    expect(await contract.json()).toEqual({
+    const discovery = await contract.json();
+    await expect(rpc.get(id, tenant, [first])).resolves.toEqual(discovery);
+    await expect(rpc.get(id, 'unrelated', [first])).rejects.toMatchObject({ code: status.UNAUTHENTICATED });
+    await expect(rpc.get(id, tenant, [])).rejects.toMatchObject({ code: status.UNAUTHENTICATED });
+    await expect(rpc.get(id, tenant, [first, first])).rejects.toMatchObject({ code: status.UNAUTHENTICATED });
+    await expect(rpc.get('../', tenant, [first])).rejects.toMatchObject({ code: status.INVALID_ARGUMENT });
+    expect(discovery).toEqual({
       apiVersion: SDK_VERSION,
       openApiSchemaSha256: SDK_SCHEMA_SHA256,
       contractFingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
@@ -120,6 +136,8 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
     expect(record.status).toBe('ACTIVE');
     expect((await access(first)).status).toBe(401);
     expect((await access(replacement)).status).toBe(200);
+    await expect(rpc.get(id, tenant, [first])).rejects.toMatchObject({ code: status.UNAUTHENTICATED });
+    await expect(rpc.get(id, tenant, [replacement])).resolves.toEqual(discovery);
     const stale = await change(1, 'ROTATING');
     expect(stale.status).toBe(409);
     expect(await stale.json()).not.toHaveProperty('issuedKey');
@@ -132,9 +150,11 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
     expect((await change(5, 'ACTIVE')).status).toBe(409);
     expect((await change(5, 'ROTATING')).status).toBe(409);
     for (const key of [first, replacement]) {
+      await expect(rpc.get(id, tenant, [key])).rejects.toMatchObject({ code: status.UNAUTHENTICATED });
       expect((await access(key)).status).toBe(401);
     }
   } finally {
+    rpc.close();
     await prisma.documensoApiKeyGrantsF16.deleteMany({ where: { tenant_id: tenant } });
     await prisma.documensoProdUsageLedger.deleteMany({ where: { tenant_id: tenant } });
     await prisma.$executeRaw`DELETE FROM documenso_prod_tenant_limits WHERE tenant_id IN (${tenant}, ${bucket})`;
