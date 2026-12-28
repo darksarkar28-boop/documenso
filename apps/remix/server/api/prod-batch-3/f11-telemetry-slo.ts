@@ -30,13 +30,14 @@ export const createF11TelemetrySloRoute = (deps: {
   const observer = createObserver(deps.telemetryEnv ?? {}, deps.getSigningSecret);
   const buildSubApp = (): Hono => {
     const sub = new Hono();
+    const breaches = new WeakMap<object, 'slo-breach' | 'usage-anomaly'>();
     const authenticated = new WeakMap<object, string>();
     sub.use('*', async (c, next) => {
       const start = performance.now();
       await next();
       const tenant = authenticated.get(c);
       if (tenant && !c.req.path.endsWith('/service-health')) {
-        observer.observe(tenant, c.req.method, c.res.status, performance.now() - start);
+        observer.observe(tenant, c.req.method, c.res.status, performance.now() - start, breaches.get(c));
       }
     });
 
@@ -105,6 +106,14 @@ export const createF11TelemetrySloRoute = (deps: {
         );
       }
 
+      if (!result.data.replayed) {
+        const evaluation = (result.data.record.payload_json as F11PayloadState).evaluation;
+        if (evaluation.costAnomalyCount > 0) {
+          breaches.set(c, 'usage-anomaly');
+        } else if (evaluation.sloBreached) {
+          breaches.set(c, 'slo-breach');
+        }
+      }
       return c.json(
         {
           feature: F11_FEATURE_CODE,

@@ -4,6 +4,11 @@ import { buildStudioRequestInit, SECONDARY_BUTTON_CLASS } from './studio-state';
 
 const summary = z.object({
   samples: z.number(),
+  alerts: z.enum(['disabled', 'enabled', 'degraded']),
+  alertsSent: z.number(),
+  alertsFailed: z.number(),
+  alertsDropped: z.number(),
+  burnRate: z.number(),
   p95: z.number(),
   p99: z.number(),
   slow: z.number(),
@@ -69,6 +74,11 @@ export const ServiceHealth = ({ endpoint, tenantId }: { endpoint: string; tenant
           </p>
           <p>
             {data.errors} server errors · {data.clientErrors} client errors · {data.slow} at or above one second
+          </p>
+          <p>Error budget burn at 99.9% availability · {data.burnRate}×</p>
+          <p>
+            R07 alerts {data.alerts} · {data.alertsSent} sent · {data.alertsFailed} failed · {data.alertsDropped}{' '}
+            dropped
           </p>
           <p>
             OTLP {data.exporter} · {data.accepted} accepted · {data.failed} failed or dropped · {data.unsampled}{' '}

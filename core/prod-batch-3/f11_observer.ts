@@ -1,11 +1,21 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { hmacSha256Hex } from '../prod-batch-1/shared_primitives';
 
+import { type AlertReason, alertDispatcher, r07Sink } from './f11_alerts';
 import { reserveSpan, samplingDivisor } from './f11_sampling';
 
 type Environment = Record<string, string | undefined>;
 type Sample = { duration: number; status: number };
-type Window = { recent: Sample[]; exported: number; failed: number; skipped: number; updated: number };
+type Window = {
+  alertsSent: number;
+  alertsFailed: number;
+  alertsDropped: number;
+  recent: Sample[];
+  exported: number;
+  failed: number;
+  skipped: number;
+  updated: number;
+};
 type Queued = { important: boolean; window: Window; span: Record<string, unknown> };
 
 const collector = (env: Environment) => {
@@ -24,11 +34,22 @@ const collector = (env: Environment) => {
     return;
   }
 };
-const createWindow = (): Window => ({ recent: [], exported: 0, failed: 0, skipped: 0, updated: 0 });
+const createWindow = (): Window => ({
+  alertsSent: 0,
+  alertsFailed: 0,
+  alertsDropped: 0,
+  recent: [],
+  exported: 0,
+  failed: 0,
+  skipped: 0,
+  updated: 0,
+});
 const shortId = (bytes: number) => randomBytes(bytes).toString('hex');
 
 export const createObserver = (env: Environment, secret: () => string) => {
   const endpoint = collector(env);
+  const sink = r07Sink(env);
+  const notify = alertDispatcher(sink);
   const windows = new Map<string, Window>();
   const keyFor = (tenant: string) => hmacSha256Hex(`studio:telemetry:v1:${tenant}`, secret());
   const queue: Queued[] = [];
@@ -86,7 +107,7 @@ export const createObserver = (env: Environment, secret: () => string) => {
     }
   };
 
-  const observe = (tenant: string, method: string, status: number, duration: number) => {
+  const observe = (tenant: string, method: string, status: number, duration: number, windowBreach?: AlertReason) => {
     const id = keyFor(tenant);
     const now = Date.now();
     const window = windows.get(id) ?? createWindow();
@@ -103,10 +124,14 @@ export const createObserver = (env: Environment, secret: () => string) => {
     if (window.recent.length > 256) {
       window.recent.shift();
     }
+    const reason = windowBreach ?? (status >= 500 ? 'service-error' : duration >= 1000 ? 'slow-request' : undefined);
+    if (reason) {
+      notify(id, reason, status, duration, window);
+    }
     if (!endpoint) {
       return;
     }
-    const breach = status >= 500 || duration >= 1000;
+    const breach = Boolean(reason);
     const important = breach || status >= 400;
     if (!important && randomInt(samplingDivisor(queue.length)) !== 0) {
       window.skipped++;
@@ -147,6 +172,13 @@ export const createObserver = (env: Environment, secret: () => string) => {
     const percentile = (p: number) => Math.round((times[Math.ceil(times.length * p) - 1] ?? 0) * 100) / 100;
     return {
       samples: times.length,
+      alerts: !sink ? 'disabled' : window.alertsFailed ? 'degraded' : 'enabled',
+      alertsSent: window.alertsSent,
+      alertsFailed: window.alertsFailed,
+      alertsDropped: window.alertsDropped,
+      burnRate: times.length
+        ? Math.round((window.recent.filter((s) => s.status >= 500).length * 10000) / times.length) / 10
+        : 0,
       p95: percentile(0.95),
       p99: percentile(0.99),
       errors: window.recent.filter((sample) => sample.status >= 500).length,

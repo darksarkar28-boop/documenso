@@ -1,0 +1,82 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { expect, it } from 'vitest';
+import { alertDispatcher, r07Sink, type StudioAlert } from '../f11_alerts';
+import { createObserver } from '../f11_observer';
+
+const token = randomBytes(32).toString('hex');
+const settings = (url: string) => ({ DOCUMENSO_R07_ALERT_URL: url, DOCUMENSO_R07_ALERT_TOKEN: token });
+it('sends only pseudonymous breaches and retries with the same delivery id', async () => {
+  const deliveries: { id: unknown; auth: unknown; body: string }[] = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const part of req) {
+      body += part;
+    }
+    deliveries.push({ id: req.headers['idempotency-key'], auth: req.headers.authorization, body });
+    res.writeHead(deliveries.length === 1 ? 503 : 204).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('No port');
+    }
+    const observer = createObserver(settings(`http://127.0.0.1:${address.port}/alerts`), () => token);
+    const tenant = randomUUID();
+    observer.observe(tenant, 'GET', 200, 16);
+    observer.observe(tenant, 'POST', 201, 8, 'usage-anomaly');
+    observer.observe(tenant, 'POST', 201, 9, 'usage-anomaly');
+    await expect.poll(() => observer.snapshot(tenant).alertsSent).toBe(1);
+    expect(deliveries).toHaveLength(2);
+    expect(deliveries[0]).toEqual(deliveries[1]);
+    const alert = JSON.parse(deliveries[1].body) as StudioAlert;
+    expect(alert).toMatchObject({
+      version: 1,
+      id: deliveries[0].id,
+      reason: 'usage-anomaly',
+      durationMs: 8,
+      tenantRef: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(deliveries[0].auth).toBe(`Bearer ${token}`);
+    expect(deliveries[0].body).not.toContain(tenant);
+    expect(deliveries[0].body).not.toContain(token);
+    expect(observer.snapshot(tenant).alertsDropped).toBe(1);
+    expect(observer.snapshot(randomUUID()).alertsSent).toBe(0);
+    observer.observe(tenant, 'GET', 500, 2);
+    observer.observe(tenant, 'GET', 200, 1000);
+    await expect.poll(() => observer.snapshot(tenant).alertsSent).toBe(3);
+    expect(
+      deliveries
+        .slice(2)
+        .map((item) => JSON.parse(item.body).reason)
+        .sort(),
+    ).toEqual(['service-error', 'slow-request']);
+    expect(observer.snapshot(tenant).burnRate).toBe(200);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
+});
+it('fails closed on invalid setup, honors opt-out and bounds unavailable destinations', async () => {
+  for (const url of ['http://example.invalid', 'https://u@host.invalid', 'https://x.invalid/?secret=abc']) {
+    expect(() => r07Sink(settings(url))).toThrow();
+  }
+  expect(() => r07Sink({ DOCUMENSO_R07_ALERT_TOKEN: token })).toThrow();
+  expect(() => r07Sink({ ...settings('https://r07.invalid'), DOCUMENSO_PROD_SIGNING_SECRET: token })).toThrow();
+  expect(r07Sink({ ...settings('https://r07.invalid'), DOCUMENSO_DISABLE_TELEMETRY: '1' })).toBeUndefined();
+  const counters = { alertsSent: 0, alertsFailed: 0, alertsDropped: 0 };
+  const dispatch = alertDispatcher({
+    async send() {
+      throw new Error('unavailable');
+    },
+  });
+  for (let i = 0; i < 33; i++) {
+    dispatch(String(i), 'slo-breach', 201, 4, counters);
+  }
+  expect(counters.alertsDropped).toBe(1);
+  await expect.poll(() => counters.alertsFailed).toBe(32);
+  expect(counters.alertsSent).toBe(0);
+});
