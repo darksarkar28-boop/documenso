@@ -113,6 +113,16 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
     expect(await new BenchmarkCache(redis, encryptionKey).read(tenant, id, load)).toMatchObject({ id, version: 1 });
     expect(fullReads).toBe(1);
 
+    // Overlap two full batches and a partial one with a foreign tenant using
+    // exactly the same record ID. Missing rows must never trigger a payload read.
+    const requests = Array.from({ length: 130 }, (_, index) =>
+      second.read(tenant, index % 2 ? id : randomUUID(), load),
+    );
+    const [rows, foreign] = await Promise.all([Promise.all(requests), second.read(other, id, load)]);
+    expect(foreign).toBeNull();
+    expect(rows.map((row) => row?.id ?? null)).toEqual(requests.map((_, index) => (index % 2 ? id : null)));
+    expect(fullReads).toBe(1);
+
     const grouped = singleflight<FeatureStateRow | null>();
     const groupedRead = () => grouped(redisKey, () => second.read(tenant, id, load));
     const round = async (read: typeof load) =>

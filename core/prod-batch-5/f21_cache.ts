@@ -15,6 +15,11 @@ const encrypted = z.object({
     .regex(/^[0-9a-f]+$/),
 });
 type Header = Omit<FeatureStateRow, 'payload_json'>;
+type HeaderRequest = {
+  id: string;
+  resolve: (value: Header | null) => void;
+  reject: (error: unknown) => void;
+};
 type Entry = { digest: string; expires: number; data: string };
 export const benchmarkKey = (tenant: string, id: string) => `studio:f21:v1:${sha256Hex(JSON.stringify([tenant, id]))}`;
 const identity = (header: Header) =>
@@ -24,6 +29,46 @@ const identity = (header: Header) =>
 // Only large JSON payloads can come from the short-lived caches.
 export class BenchmarkCache {
   private readonly local = new Map<string, Entry>();
+  private readonly pendingHeaders = new Map<string, HeaderRequest[]>();
+
+  // Group same-turn reads per tenant before issuing the authorization query.
+  // Only pending requests are shared. Never retain permission results.
+  private currentHeader(tenant: string, id: string) {
+    return new Promise<Header | null>((resolve, reject) => {
+      const request = { id, resolve, reject };
+      const batch = this.pendingHeaders.get(tenant);
+      if (batch && batch.length < 64) {
+        batch.push(request);
+        return;
+      }
+      const requests = [request];
+      this.pendingHeaders.set(tenant, requests);
+      setImmediate(() => {
+        if (this.pendingHeaders.get(tenant) === requests) {
+          this.pendingHeaders.delete(tenant);
+        }
+        void this.loadHeaders(tenant, requests);
+      });
+    });
+  }
+
+  private async loadHeaders(tenant: string, requests: HeaderRequest[]) {
+    try {
+      const rows = await prisma.documensoPerfBenchmarkRunsF21.findMany({
+        where: { tenant_id: tenant, id: { in: [...new Set(requests.map((item) => item.id))] }, deleted_at: null },
+        omit: { payload_json: true },
+      });
+      const byId = new Map(rows.map((row) => [row.id, row]));
+      for (const request of requests) {
+        request.resolve(byId.get(request.id) ?? null);
+      }
+    } catch (error) {
+      for (const request of requests) {
+        request.reject(error);
+      }
+    }
+  }
+
   constructor(
     private readonly redis: Redis,
     private readonly secret: string,
@@ -52,10 +97,7 @@ export class BenchmarkCache {
   }
 
   async read(tenant: string, id: string, load: () => Promise<FeatureStateRow | null>): Promise<FeatureStateRow | null> {
-    const head = await prisma.documensoPerfBenchmarkRunsF21.findFirst({
-      where: { tenant_id: tenant, id, deleted_at: null },
-      omit: { payload_json: true },
-    });
+    const head = await this.currentHeader(tenant, id);
     const key = benchmarkKey(tenant, id);
     if (!head) {
       this.local.delete(key);
