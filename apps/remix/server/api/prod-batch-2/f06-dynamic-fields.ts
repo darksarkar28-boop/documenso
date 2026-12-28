@@ -8,6 +8,7 @@ import {
   f06CreateSchema,
   f06UpdateSchema,
 } from '../../../../../core/prod-batch-2/f06_dynamic_fields';
+import { graphqlPlans, QueryError, type QueryPolicy, queryPlans } from '../../../../../core/prod-batch-2/f06_query';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { progressStream } from '../../../../../core/prod-foundation/progress';
 
@@ -16,6 +17,7 @@ export const F06_ROADMAP_ALIAS_PATH = '/documenso/dynamic-conditional-calculated
 
 export const createF06DynamicFieldsRoute = (deps: {
   authGuard: ProdAuthGuard;
+  policy?: QueryPolicy;
   apply?: DraftWriter;
   repository: FeatureStateRepository;
   getSigningSecret: () => string;
@@ -46,6 +48,25 @@ export const createF06DynamicFieldsRoute = (deps: {
       );
     };
 
+    for (const endpoint of ['/query', '/graphql']) {
+      sub.get(endpoint, async (c) => {
+        const auth = await authenticateRequest(c, 'viewer');
+        if (!auth.ok) {
+          return c.json({ error: auth.code }, auth.status as ContentfulStatusCode, auth.headers);
+        }
+        const context = { principal: auth.principal, secret: deps.getSigningSecret(), policy: deps.policy };
+        c.header('Cache-Control', 'private, no-store');
+        try {
+          const result =
+            endpoint === '/query'
+              ? await queryPlans(c.req.query(), context)
+              : await graphqlPlans(c.req.query('query') ?? '', context);
+          return c.json(result, 200, auth.headers);
+        } catch (err) {
+          return c.json({ error: 'QUERY_UNAVAILABLE' }, err instanceof QueryError ? err.status : 503, auth.headers);
+        }
+      });
+    }
     sub.post('/', async (c) => {
       const auth = await authenticateRequest(c, 'member');
       if (!auth.ok) {

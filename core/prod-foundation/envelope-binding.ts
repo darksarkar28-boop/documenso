@@ -215,3 +215,8 @@ export const bindEnvelope = (
     },
   };
 };
+
+export async function canReadFormulaPair(principal: ProdPrincipal, documentId: string, templateId: string) {
+  const input = { documentId, templateId };
+  return (await allowed('R33-F06', { principal, operation: 'read' }, [input])).has(input);
+}

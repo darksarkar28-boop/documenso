@@ -1,21 +1,23 @@
+import { deriveApiToken, generateApiToken } from '@documenso/lib/server-only/auth/hash';
 import { describe, expect, it } from 'vitest';
 
 import { createF06DynamicFieldsRoute } from '../../../apps/remix/server/api/prod-batch-2/f06-dynamic-fields';
-import { createProdAuthGuard, hashApiTokenSha512 } from '../../prod-foundation/prod_auth_guard';
+import { createProdAuthGuard } from '../../prod-foundation/prod_auth_guard';
 import { createBatch2PrismaRepositories } from '../prisma_repositories';
 import { createTestBatch2PrismaClient } from './prisma_test_harness';
 
 const TEST_SECRET = 'isolated-f06-prod-signing-secret-32-chars-min';
-const TENANT_A_API_KEY = 'api_tenant_a_f06_isolated_123456';
-const TENANT_B_API_KEY = 'api_tenant_b_f06_isolated_654321';
+const TENANT_A_API_KEY = generateApiToken();
+const TENANT_B_API_KEY = generateApiToken();
+const [digestA, digestB] = await Promise.all([deriveApiToken(TENANT_A_API_KEY), deriveApiToken(TENANT_B_API_KEY)]);
 
 const createTestAuthGuard = () => {
   const tokenMap = new Map([
     [
-      hashApiTokenSha512(TENANT_A_API_KEY),
+      digestA,
       {
         id: 1,
-        token: hashApiTokenSha512(TENANT_A_API_KEY),
+        token: digestA,
         expires: null,
         teamId: 101,
         userId: 10,
@@ -31,10 +33,10 @@ const createTestAuthGuard = () => {
       },
     ],
     [
-      hashApiTokenSha512(TENANT_B_API_KEY),
+      digestB,
       {
         id: 2,
-        token: hashApiTokenSha512(TENANT_B_API_KEY),
+        token: digestB,
         expires: null,
         teamId: 202,
         userId: 20,

@@ -1,0 +1,191 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { prisma } from '@documenso/prisma';
+import { Prisma } from '@prisma/client';
+import { buildSchema, execute, parse, validate } from 'graphql';
+import { z } from 'zod';
+import { canReadFormulaPair } from '../prod-foundation/envelope-binding';
+import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
+import type { F06PayloadState } from './f06_dynamic_fields';
+
+const identifier = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine((value) => !value.includes('\0'));
+const filters = z
+  .object({
+    documentId: identifier,
+    templateId: identifier,
+    status: z.enum(['PLANNED', 'EVALUATED', 'LOCKED', 'ARCHIVED']).optional(),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    after: z.string().max(1024).optional(),
+  })
+  .strict();
+type Row = {
+  id: string;
+  version: number;
+  status: string;
+  fields: F06PayloadState['evaluatedFields'];
+  ranks: F06PayloadState['reciprocalRankScores'];
+};
+type Context = { principal: ProdPrincipal; secret: string; policy?: QueryPolicy };
+export interface QueryPolicy {
+  bitmap(principal: ProdPrincipal, ids: string[]): Promise<number>;
+}
+export const queryPolicy = (env: Record<string, string | undefined>): QueryPolicy | undefined => {
+  const endpoint = env.DOCUMENSO_F06_POLICY_URL;
+  const key = env.DOCUMENSO_F06_POLICY_TOKEN;
+  if (!endpoint && !key) {
+    return;
+  }
+  if (!endpoint || !key || key.trim().length < 32 || key === env.DOCUMENSO_PROD_SIGNING_SECRET) {
+    throw Error('Invalid query policy configuration');
+  }
+  const url = new URL(endpoint);
+  if (
+    url.username ||
+    url.password ||
+    url.hash ||
+    url.search ||
+    !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1'))
+  ) {
+    throw Error('Invalid query policy endpoint');
+  }
+  return {
+    async bitmap({ tenantId, actorId }, ids) {
+      const res = await fetch(url, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+        body: JSON.stringify({ tenantId, actorId, ids, permission: 'read' }),
+        signal: AbortSignal.timeout(1000),
+      });
+      if (!res.ok) {
+        throw Error('Policy check failed');
+      }
+      const reply = z
+        .object({
+          tenantId: z.literal(tenantId),
+          actorId: z.literal(actorId),
+          ids: z.tuple([z.literal(ids[0]), z.literal(ids[1])]),
+          bitmap: z.number().int().min(0).max(3),
+        })
+        .strict()
+        .parse(await res.json());
+      return reply.bitmap;
+    },
+  };
+};
+export class QueryError extends Error {
+  constructor(readonly status: 400 | 404 | 503) {
+    super('Query unavailable');
+  }
+}
+export async function queryPlans(input: unknown, { principal, secret, policy }: Context) {
+  const parsed = filters.safeParse(input);
+  if (!parsed.success) {
+    throw new QueryError(400);
+  }
+  const { documentId, templateId, limit, status, after } = parsed.data;
+  const binding = JSON.stringify([
+    'F06/query/v1',
+    principal.tenantId,
+    principal.actorId,
+    documentId,
+    templateId,
+    status,
+  ]);
+  const sign = (id: string) => createHmac('sha256', secret).update(binding).update(id).digest();
+  let last = '';
+  if (after !== undefined) {
+    const parts = after.split('.');
+    const mac = Buffer.from(parts[1] ?? '', 'base64url');
+    if (
+      parts.length !== 2 ||
+      mac.length !== 32 ||
+      !timingSafeEqual(mac, sign(parts[0])) ||
+      mac.toString('base64url') !== parts[1]
+    ) {
+      throw new QueryError(400);
+    }
+    last = Buffer.from(parts[0], 'base64url').toString();
+  }
+  // Intersection happens before the indexed scan. Remote grants can only narrow local access.
+  const local = await canReadFormulaPair(principal, documentId, templateId);
+  if (!local) {
+    throw new QueryError(404);
+  }
+  const scope = policy
+    ? await policy.bitmap(principal, [documentId, templateId]).catch(() => {
+        throw new QueryError(503);
+      })
+    : 3;
+  if ((scope & 3) !== 3) {
+    throw new QueryError(404);
+  }
+  const rows = await prisma.$transaction(async (tx) => {
+    // A single index scan with no parallel workers and small spillable work areas.
+    await tx.$executeRaw`SET LOCAL work_mem='16MB'`;
+    await tx.$executeRaw`SET LOCAL max_parallel_workers_per_gather=0`;
+    await tx.$executeRaw`SET LOCAL statement_timeout='3s'`;
+    return tx.$queryRaw<Row[]>`
+   SELECT id,status,version,payload_json->'evaluatedFields' AS fields,payload_json->'reciprocalRankScores' AS ranks
+   FROM documenso_core_f06_state_f06
+   WHERE tenant_id=${principal.tenantId} AND deleted_at IS NULL
+   AND payload_json->>'documentId'=${documentId} AND payload_json->>'templateId'=${templateId}
+   AND id>${last} ${status ? Prisma.sql`AND status=${status}` : Prisma.empty}
+   ORDER BY id ASC LIMIT ${limit + 1}`;
+  });
+  const items = rows.slice(0, limit).map(({ id, status, version, fields, ranks }) => {
+    const scores = new Map(ranks.map((x) => [x.fieldKey, x.rrfScore]));
+    return {
+      id,
+      status,
+      version,
+      fields: fields
+        .filter((x) => x.visible)
+        .map(({ key, value }) => ({ key, value, score: scores.get(key) ?? 0 }))
+        .sort((a, b) => b.score - a.score || a.key.localeCompare(b.key)),
+    };
+  });
+  const encoded = Buffer.from(items.at(-1)?.id ?? '').toString('base64url');
+  return { items, next: rows.length > limit ? encoded + '.' + sign(encoded).toString('base64url') : null };
+}
+const schema = buildSchema(`
+ type Field {key:String!,value:Float,score:Float!}
+ type Plan {id:ID!,version:Int!,status:String!,fields:[Field!]!}
+ type Page {items:[Plan!]!,next:String}
+ type Query {plans(documentId:ID!,templateId:ID!,status:String,limit:Int,after:String):Page!}
+`);
+export async function graphqlPlans(source: string, context: Context) {
+  if (!source || source.length > 4096) {
+    throw new QueryError(400);
+  }
+  let doc;
+  try {
+    doc = parse(source, { maxTokens: 180 });
+  } catch {
+    throw new QueryError(400);
+  }
+  const op = doc.definitions[0];
+  if (
+    doc.definitions.length !== 1 ||
+    op.kind !== 'OperationDefinition' ||
+    op.operation !== 'query' ||
+    op.selectionSet.selections.length !== 1 ||
+    op.selectionSet.selections[0].kind !== 'Field' ||
+    op.selectionSet.selections[0].name.value !== 'plans' ||
+    validate(schema, doc).length
+  ) {
+    throw new QueryError(400);
+  }
+  const result = await execute({
+    schema,
+    document: doc,
+    rootValue: { plans: (input: unknown) => queryPlans(input, context) },
+  });
+  if (result.errors) {
+    throw result.errors[0].originalError ?? new QueryError(400);
+  }
+  return { data: result.data };
+}

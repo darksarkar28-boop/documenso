@@ -1,5 +1,6 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
+import { type QueryPolicy, queryPolicy } from '../../../../../core/prod-batch-2/f06_query';
 import {
   type Batch2PrismaClientLike,
   createBatch2PrismaRepositories,
@@ -14,6 +15,7 @@ import { createF06DynamicFieldsRoute } from './f06-dynamic-fields';
 export const createIsolatedF06App = (deps: {
   authGuard: ProdAuthGuard;
   enforceEnvelope?: boolean;
+  policy?: QueryPolicy;
   prismaClient: Batch2PrismaClientLike;
   getSigningSecret: () => string;
 }): Hono => {
@@ -25,6 +27,7 @@ export const createIsolatedF06App = (deps: {
     createF06DynamicFieldsRoute({
       apply: deps.enforceEnvelope ? applyToDraft : undefined,
       authGuard: deps.authGuard,
+      policy: deps.policy,
       repository: deps.enforceEnvelope
         ? bindEnvelope(app, 'R33-F06', deps.authGuard, repositories.f06)
         : repositories.f06,
@@ -43,6 +46,7 @@ export const createLiveF06Route = (envSource: Record<string, string | undefined>
     authGuard,
     prismaClient,
     enforceEnvelope: true,
+    policy: queryPolicy(envSource),
     getSigningSecret: () => resolveValidatedSigningSecret(envSource),
   });
 };

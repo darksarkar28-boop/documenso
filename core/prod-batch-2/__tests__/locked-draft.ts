@@ -86,6 +86,20 @@ export async function checkLockedDraft(verify?: (fields: Field[]) => Promise<voi
     });
     expect(create.status).toBe(201);
     const record = (await create.json()).record;
+    const filters = new URLSearchParams({ documentId: binding.documentId, templateId: String(binding.templateId) });
+    const query = path + '/query?' + filters;
+    const page = await app.request(query, { headers });
+    expect(page.status).toBe(200);
+    expect(await page.json()).toMatchObject({
+      items: [{ id: record.id, fields: expect.arrayContaining([expect.objectContaining({ key: 'sum', value: 12 })]) }],
+      next: null,
+    });
+    expect((await app.request(query + '&after=invalid', { headers })).status).toBe(400);
+    expect((await app.request(query + '&limit=500', { headers })).status).toBe(400);
+    expect((await app.request(query.replace(binding.documentId, 'other'), { headers })).status).toBe(404);
+    const gql = `{plans(documentId:"${binding.documentId}",templateId:"${binding.templateId}"){items{id fields{key value}}}}`;
+    const projection = await app.request(path + '/graphql?query=' + encodeURIComponent(gql), { headers });
+    expect(await projection.json()).toMatchObject({ data: { plans: { items: [{ id: record.id }] } } });
     const apply = (expectedVersion: number, extra = {}) =>
       app.request(path + '/' + record.id, {
         method: 'PATCH',

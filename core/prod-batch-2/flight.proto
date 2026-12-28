@@ -1,0 +1,12 @@
+syntax = "proto3";
+package arrow.flight.protocol;
+
+service FlightService {
+  rpc DoGet(Ticket) returns (stream FlightData);
+}
+message Ticket { bytes ticket = 1; }
+message FlightData {
+  bytes data_header = 2;
+  bytes app_metadata = 3;
+  bytes data_body = 1000;
+}
