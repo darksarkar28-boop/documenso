@@ -52,7 +52,7 @@ export const f15CreateSchema = z.object({
   commitSha: z.string().regex(/^[0-9a-f]{7,40}$/),
   baselineContracts: contracts,
   candidateContracts: contracts,
-  idorProbes: z.array(f15IdorProbeSchema).max(64).default([]),
+  idorProbes: z.array(f15IdorProbeSchema).max(128).default([]),
   p95LatencyMs: z.number().nonnegative(),
   slaCeilingMs: z.number().positive().default(120),
 });

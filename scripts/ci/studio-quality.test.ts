@@ -87,18 +87,44 @@ it('measures the live tenant boundary and stores a signed CI verdict on disposab
     for (const [index, tenant] of others.entries()) {
       const foreign = credentials(tenant);
       for (const [alias, path] of [apiPath, aliasPath].entries()) {
-        const response = await app.request(`${path}/${record.id}`, { headers: foreign });
-        const body = await response.text();
-        expect(body).not.toContain(tenantId);
-        expect(body).not.toContain(record.audit_checksum);
-        idorProbes.push({
-          probeId: `reader-${index}-${alias}`,
-          actorTenantId: tenant,
-          targetTenantId: tenantId,
-          observedStatus: response.status,
-        });
+        for (const method of ['GET', 'PATCH', 'DELETE']) {
+          const response = await app.request(`${path}/${record.id}`, {
+            method,
+            headers: {
+              ...foreign,
+              'content-type': 'application/json',
+              'if-match': `"${record.version}"`,
+            },
+            body:
+              method === 'PATCH'
+                ? JSON.stringify({
+                    expectedVersion: record.version,
+                    status: 'WAIVED',
+                    note: 'Foreign write must be refused',
+                  })
+                : undefined,
+          });
+          const body = await response.text();
+          expect(body).not.toContain(tenantId);
+          expect(body).not.toContain(record.audit_checksum);
+          idorProbes.push({
+            probeId: `${method}-${index}-${alias}`,
+            actorTenantId: tenant,
+            targetTenantId: tenantId,
+            observedStatus: response.status,
+          });
+        }
       }
     }
+    expect(idorProbes).toHaveLength(96);
+    const stored = await prisma.documensoCiQualitySnapshotsF15.findFirstOrThrow({
+      where: { id: record.id, tenant_id: tenantId },
+    });
+    expect(stored).toMatchObject({
+      version: record.version,
+      status: 'UNVERIFIED',
+      audit_checksum: record.audit_checksum,
+    });
     const times: number[] = [];
     for (let batch = 0; batch < 10; batch++) {
       await Promise.all(
@@ -137,7 +163,7 @@ it('measures the live tenant boundary and stores a signed CI verdict on disposab
       '### Studio quality checks',
       `Revision \`${commitSha}\` on disposable PostgreSQL with a per-run signing key.`,
       `* ${candidateContracts.length} v2 operations, ${drift.hashChanges.length} changed, ${drift.breakingRemovals.length} removed, ${drift.additions.length} added.`,
-      `* ${denied}/${idorProbes.length} foreign reads returned 404.`,
+      `* ${denied}/${idorProbes.length} foreign GET, PATCH and DELETE requests returned 404. The owner snapshot was unchanged.`,
       `* P95 was ${p95LatencyMs} ms over ${times.length} in-process reads at concurrency 8. The ceiling is 120 ms.`,
       `* Snapshot status was ${outcome.record.status}.`,
     ].join('\n');
@@ -159,6 +185,8 @@ it('measures the live tenant boundary and stores a signed CI verdict on disposab
   } finally {
     await prisma.documensoCiQualitySnapshotsF15.deleteMany({ where: { tenant_id: tenantId } });
     await prisma.documensoProdUsageLedger.deleteMany({ where: { tenant_id: tenantId } });
-    await prisma.$executeRaw`DELETE FROM documenso_prod_tenant_limits WHERE tenant_id=${tenantId}`;
+    for (const id of [tenantId, ...others]) {
+      await prisma.$executeRaw`DELETE FROM documenso_prod_tenant_limits WHERE tenant_id=${id}`;
+    }
   }
 }, 30000);
