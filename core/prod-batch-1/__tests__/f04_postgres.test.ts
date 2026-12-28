@@ -1,7 +1,10 @@
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { prisma } from '@documenso/prisma';
+import { Hono } from 'hono';
 import { expect } from 'vitest';
+import { studioFramePolicy } from '../../../apps/remix/server/api/prod-batch-1/f04-frame';
 import { createLiveF04Route } from '../../../apps/remix/server/api/prod-batch-1/f04-mount';
+import { signingTarget } from '../../../sdk/embedded-signing';
 import { verifyStudioFeature } from '../../prod-foundation/feature-contract';
 
 verifyStudioFeature(
@@ -30,6 +33,7 @@ verifyStudioFeature(
     expect(await confirmed.json()).toMatchObject({
       parentOrigin: 'https://app.acme.example',
       status: 'PENDING',
+      frameGrant: `${id}.1`,
       documentId: expect.any(String),
       expiresAt: expect.any(Number),
     });
@@ -66,7 +70,49 @@ verifyStudioFeature(
       ).status,
     ).toBe(404);
     expect((await check('https://app.acme.example')).status).toBe(200);
+    const frames = new Hono();
+    frames.use(
+      '/embed/sign/:token',
+      studioFramePolicy({ DOCUMENSO_PROD_FEATURES: 'R33-F04', DOCUMENSO_PROD_TENANTS_R33_F04: tenant }),
+    );
+    frames.get('/embed/sign/:token', (c) =>
+      c.text('signer', 200, { 'Content-Security-Policy': "script-src 'self'; frame-ancestors *" }),
+    );
+    const origin = 'https://app.acme.example';
+    const session = {
+      documentId,
+      parentOrigin: origin,
+      status: 'ACTIVE',
+      scope: 'SIGN_ONLY',
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+      frameGrant: `${id}.2`,
+    };
+    const target = signingTarget('https://sign.example', origin, session, documentId, recipient.token);
+    const visit = (url = target) => frames.request(url.href);
+    expect((await visit()).status).toBe(403);
     return async () => {
+      const accepted = await visit();
+      expect(accepted.status).toBe(200);
+      expect(accepted.headers.get('content-security-policy')).toContain('frame-ancestors https://app.acme.example');
+      expect(accepted.headers.get('content-security-policy')).toContain("script-src 'self'");
+      expect(accepted.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(accepted.headers.get('cache-control')).toContain('no-store');
+      for (const [key, value] of [
+        ['studioGrant', `${id}.1`],
+        ['studioParent', 'https://app.acme.example.other.org'],
+        ['studioParent', origin + '; frame-ancestors *'],
+      ]) {
+        const invalid = new URL(target);
+        invalid.searchParams.set(key, value);
+        expect((await visit(invalid)).status).toBe(403);
+      }
+      const wrong = new URL(target);
+      wrong.pathname += '_other';
+      expect((await visit(wrong)).status).toBe(403);
+      const legacy = new URL(target);
+      legacy.search = '';
+      expect((await visit(legacy)).headers.get('content-security-policy')).toBe("script-src 'self'; frame-ancestors *");
+
       expect((await check('https://app.acme.example')).status).toBe(403);
     };
   },

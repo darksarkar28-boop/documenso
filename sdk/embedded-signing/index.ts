@@ -11,6 +11,7 @@ export type SigningNotification = (typeof notifications)[number];
 export type VerifiedSigningSession = {
   documentId: string;
   parentOrigin: string;
+  frameGrant?: string;
   status: string;
   expiresAt: number;
   scope: string;
@@ -53,6 +54,13 @@ export function signingTarget(
     throw new Error('Invalid recipient token.');
   }
   url.pathname = '/embed/sign/' + encodeURIComponent(recipientToken);
+  if (session.frameGrant !== undefined) {
+    if (!/^r33-f04_[a-f0-9-]{36}\.[1-9]\d{0,9}$/.test(session.frameGrant)) {
+      throw new Error('Invalid frame grant.');
+    }
+    url.searchParams.set('studioGrant', session.frameGrant);
+    url.searchParams.set('studioParent', parentOrigin);
+  }
   return url;
 }
 

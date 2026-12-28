@@ -8,3 +8,7 @@ This TypeScript module integrates a host application with the existing Documenso
 4. Notifications contain only action names. The handler checks the frame window and signing origin. Never use an event as proof of a signature. Fetch current status from Documenso before recording a completion.
 
 Session checks in the browser protect against integration mistakes. The existing recipient link is a separate credential. Revoking a Studio grant alone does not invalidate a previously issued recipient link. Revoke that link through the signing application as well.
+
+Pass the complete verification response, including `frameGrant`, to the SDK. The versioned reference is public metadata. The signing server validates the active grant, issued expiration, host origin, tenant, envelope and pending recipient before it restricts framing to the verified host. Existing recipient links issued without Studio keep their own access rules. Reissue older grants to populate the expiration and rotate the reference.
+
+Run `node scripts/ci/pack-embedded-host.mjs` from the repository root to build the ESM host and declarations, package the allowlisted files, and test an offline install in a temporary directory. Use the displayed archive path to install it locally. This command does not publish a package.

@@ -80,6 +80,7 @@ export const createF04EmbeddedSdkRoute = (deps: {
       return c.json({ error: 'SESSION_INACTIVE' }, 403);
     }
     return c.json({
+      frameGrant: `${row.id}.${row.version}`,
       parentOrigin: origin,
       status: row.status,
       scope: result.claims.scope,

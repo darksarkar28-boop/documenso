@@ -174,6 +174,7 @@ type F04StoredPayload = {
   complianceScore: number;
   calibrationApplied: boolean;
   tokenDigest: string;
+  tokenExpiresAt: number;
   auditChain: AuditTransition[];
 };
 
@@ -850,6 +851,7 @@ export const createF04EmbeddedSdkService = (deps: {
       complianceScore: configValidation.complianceScore,
       calibrationApplied: configValidation.calibrationApplied,
       tokenDigest: sha256Hex(tokenResult.token),
+      tokenExpiresAt: tokenResult.claims.exp,
       auditChain,
     };
 
@@ -1042,6 +1044,7 @@ export const createF04EmbeddedSdkService = (deps: {
 
     let embeddedToken: string | undefined;
     let tokenReissued = false;
+    let tokenExpiresAt: number | null = null;
 
     if (shouldReissueToken) {
       const reissued = issueEmbeddedSessionToken({
@@ -1067,6 +1070,7 @@ export const createF04EmbeddedSdkService = (deps: {
       }
 
       embeddedToken = reissued.token;
+      tokenExpiresAt = reissued.claims.exp;
 
       tokenReissued = true;
     }
@@ -1108,6 +1112,7 @@ export const createF04EmbeddedSdkService = (deps: {
       metadata: nextMetadata,
       complianceScore: configValidation.complianceScore,
       calibrationApplied: configValidation.calibrationApplied,
+      tokenExpiresAt,
       tokenDigest: embeddedToken ? sha256Hex(embeddedToken) : null,
       auditChain: extendedAuditChain,
     };

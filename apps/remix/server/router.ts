@@ -30,6 +30,7 @@ import { aiRoute } from './api/ai/route';
 import { downloadRoute } from './api/download/download';
 import { filesRoute } from './api/files/files';
 import { createLiveDocumensoAuthGuard } from './api/prod-auth-guard';
+import { studioFramePolicy } from './api/prod-batch-1/f04-frame';
 import { createLiveF04Route } from './api/prod-batch-1/f04-mount';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
@@ -77,6 +78,7 @@ app.use(appContext);
  * `getLoadContext`, and before the React Router handler so the response
  * carries the header.
  */
+app.use('/embed/sign/:token', studioFramePolicy(process.env));
 app.use(securityHeadersMiddleware);
 
 /**

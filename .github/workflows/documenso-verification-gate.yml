@@ -137,6 +137,9 @@ jobs:
           npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
 
+      - name: Pack and install the embedded host offline
+        run: node scripts/ci/pack-embedded-host.mjs
+
       - name: Validate mounted Studio features on disposable PostgreSQL
         env:
           CI: 'true'
