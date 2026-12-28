@@ -1,5 +1,6 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
+import { type PlacementProvider, r38Provider } from '../../../../../core/prod-batch-1/f03_r38';
 import {
   type Batch1PrismaClientLike,
   createBatch1PrismaRepositories,
@@ -13,6 +14,7 @@ import { createF03AutoFieldsRoute } from './f03-auto-fields';
 export const createIsolatedF03App = (deps: {
   authGuard: ProdAuthGuard;
   enforceEnvelope?: boolean;
+  provider?: PlacementProvider;
   prismaClient: Batch1PrismaClientLike;
 }): Hono => {
   const repositories = createBatch1PrismaRepositories(deps.prismaClient);
@@ -22,6 +24,7 @@ export const createIsolatedF03App = (deps: {
     '/',
     createF03AutoFieldsRoute({
       authGuard: deps.authGuard,
+      provider: deps.enforceEnvelope ? deps.provider : undefined,
       repository: deps.enforceEnvelope
         ? bindEnvelope(app, 'R33-F03', deps.authGuard, repositories.f03)
         : repositories.f03,
@@ -39,5 +42,6 @@ export const createLiveF03Route = (envSource: Record<string, string | undefined>
     authGuard,
     prismaClient,
     enforceEnvelope: true,
+    provider: r38Provider(envSource),
   });
 };

@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
+import type { PlacementProvider, Suggestion } from './f03_r38';
 import type { FeatureStateRepository, FeatureStateRow } from './prisma_repositories';
 import {
   type AuditTransition,
@@ -378,12 +379,14 @@ export const proposeAutoFieldsFromOcrTokens = (
     minConfidence?: number;
     actorId?: string;
     baseLamportClock?: number;
+    hints?: Suggestion[];
   },
 ): ProposedAutoField[] => {
   const minConfidence = options?.minConfidence ?? 0.5;
   const actorId = options?.actorId ?? 'ocr-heuristic-engine';
   const baseClock = options?.baseLamportClock ?? 1;
 
+  const hints = new Map(options?.hints?.map((h) => [tokens[h.index], h]));
   const sortedTokens = [...tokens].sort((a, b) => {
     if (a.page !== b.page) {
       return a.page - b.page;
@@ -406,16 +409,19 @@ export const proposeAutoFieldsFromOcrTokens = (
       continue;
     }
 
-    const matchedRule = OCR_ANCHOR_RULES.find((rule) => rule.pattern.test(normalizedText));
+    const hint = hints.get(token);
+    const matchedRule = OCR_ANCHOR_RULES.find((rule) =>
+      hint ? rule.fieldType === hint.fieldType : rule.pattern.test(normalizedText),
+    );
     if (!matchedRule) {
       continue;
     }
 
     const ocrConf = token.confidence ?? 0.9;
     const exactBonus = matchedRule.exactPattern.test(normalizedText) ? 0.04 : 0;
-    const calibratedConfidence = Number(
-      Math.min(0.99, Math.max(0.05, ocrConf * matchedRule.baseWeight + exactBonus)).toFixed(4),
-    );
+    const calibratedConfidence =
+      hint?.confidence ??
+      Number(Math.min(0.99, Math.max(0.05, ocrConf * matchedRule.baseWeight + exactBonus)).toFixed(4));
 
     if (calibratedConfidence < minConfidence) {
       continue;
@@ -654,6 +660,7 @@ const extractStoredPayload = (rawPayload: unknown): F03StoredPayload => {
 };
 
 export const createF03AutoFieldsService = (deps: {
+  provider?: PlacementProvider;
   repository: FeatureStateRepository;
   resilience?: ReturnType<typeof createTenantResilienceController>;
 }) => {
@@ -719,9 +726,19 @@ export const createF03AutoFieldsService = (deps: {
     }
 
     const input = parsed.data;
-    const ocrProposals = proposeAutoFieldsFromOcrTokens(input.ocrTokens, {
-      minConfidence: input.minConfidence,
-    });
+    const hints =
+      input.mode === 'HYBRID' && input.ocrTokens.length && deps.provider
+        ? await deps.provider
+            .suggest({
+              tenantId: principal.tenantId,
+              actorId: principal.actorId,
+              documentId: input.documentId,
+              idempotencyKey: trimmedKey,
+              tokens: input.ocrTokens,
+            })
+            .catch(() => undefined)
+        : undefined;
+    const ocrProposals = proposeAutoFieldsFromOcrTokens(input.ocrTokens, { hints, minConfidence: input.minConfidence });
 
     const incomingDeltas: FieldDeltaRecord[] = [
       ...ocrProposals,

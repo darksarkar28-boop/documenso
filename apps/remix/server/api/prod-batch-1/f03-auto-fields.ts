@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type Context, Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { createF03AutoFieldsService } from '../../../../../core/prod-batch-1/f03_auto_fields';
+import type { PlacementProvider } from '../../../../../core/prod-batch-1/f03_r38';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import type { ProdAuthGuard, ProdAuthHeaders, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { progressStream } from '../../../../../core/prod-foundation/progress';
@@ -24,9 +25,14 @@ const parseJsonBody = async (c: Context): Promise<{ ok: true; data: unknown } | 
   }
 };
 
-export const createF03AutoFieldsRoute = (deps: { authGuard: ProdAuthGuard; repository: FeatureStateRepository }) => {
+export const createF03AutoFieldsRoute = (deps: {
+  authGuard: ProdAuthGuard;
+  provider?: PlacementProvider;
+  repository: FeatureStateRepository;
+}) => {
   const service = createF03AutoFieldsService({
     repository: deps.repository,
+    provider: deps.provider,
   });
 
   const authenticateRequest = async (c: Context, requiredRole: ProdRole) => {
