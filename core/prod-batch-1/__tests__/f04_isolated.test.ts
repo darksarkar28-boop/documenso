@@ -1,25 +1,27 @@
 import { randomUUID } from 'node:crypto';
+import { deriveApiToken, generateApiToken } from '@documenso/lib/server-only/auth/hash';
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { createF04EmbeddedSdkRoute } from '../../../apps/remix/server/api/prod-batch-1/f04-embedded-sdk';
-import { createProdAuthGuard, hashApiTokenSha512 } from '../../prod-foundation/prod_auth_guard';
+import { createProdAuthGuard } from '../../prod-foundation/prod_auth_guard';
 import { postgresTenantPolicy, protectProductionMutations } from '../../prod-foundation/tenant-policy';
 import { createBatch1PrismaRepositories } from '../prisma_repositories';
 import { createTestBatch1PrismaClient } from './prisma_test_harness';
 
 const TEST_SECRET = 'isolated-f04-prod-signing-secret-32-chars-min';
-const TENANT_A_API_KEY = 'api_tenant_a_f04_isolated_123456';
-const TENANT_B_API_KEY = 'api_tenant_b_f04_isolated_654321';
+const TENANT_A_API_KEY = generateApiToken();
+const TENANT_B_API_KEY = generateApiToken();
+const [digestA, digestB] = await Promise.all([deriveApiToken(TENANT_A_API_KEY), deriveApiToken(TENANT_B_API_KEY)]);
 
 const createTestAuthGuard = () => {
   const tenantId = randomUUID();
   const tokenMap = new Map([
     [
-      hashApiTokenSha512(TENANT_A_API_KEY),
+      digestA,
       {
         id: 1,
-        token: hashApiTokenSha512(TENANT_A_API_KEY),
+        token: digestA,
         expires: null,
         teamId: 101,
         userId: 10,
@@ -35,10 +37,10 @@ const createTestAuthGuard = () => {
       },
     ],
     [
-      hashApiTokenSha512(TENANT_B_API_KEY),
+      digestB,
       {
         id: 2,
-        token: hashApiTokenSha512(TENANT_B_API_KEY),
+        token: digestB,
         expires: null,
         teamId: 202,
         userId: 20,

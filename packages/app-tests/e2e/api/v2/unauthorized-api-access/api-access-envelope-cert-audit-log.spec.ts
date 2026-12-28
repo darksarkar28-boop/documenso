@@ -1,7 +1,6 @@
 import { NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
-import { hashString } from '@documenso/lib/server-only/auth/hash';
+import { deriveApiToken, generateApiToken } from '@documenso/lib/server-only/auth/hash';
 import { createApiToken } from '@documenso/lib/server-only/public-api/create-api-token';
-import { alphaid } from '@documenso/lib/universal/id';
 import { prisma } from '@documenso/prisma';
 import { DocumentVisibility, TeamMemberRole } from '@documenso/prisma/client';
 import { seedCompletedDocument } from '@documenso/prisma/seed/documents';
@@ -29,12 +28,13 @@ const seedApiTokenForUser = async ({
   teamId: number;
   tokenName: string;
 }) => {
-  const token = `api_${alphaid(16)}`;
+  const token = generateApiToken();
 
   await prisma.apiToken.create({
     data: {
       name: tokenName,
-      token: hashString(token),
+      token: await deriveApiToken(token),
+      algorithm: 'PBKDF2_SHA512',
       expires: null,
       userId,
       teamId,

@@ -16,6 +16,7 @@ import { csrfMiddleware } from '../../apps/remix/server/csrf-middleware';
 import type { HonoEnv } from '../../apps/remix/server/router';
 import { needsEnvelope, seedStudioAdmin, seedStudioEnvelope } from '../../core/prod-foundation/studio-fixtures';
 import { postgresTenantPolicy, protectProductionMutations } from '../../core/prod-foundation/tenant-policy';
+import { verifyEmbeddedHost } from './verify-embedded-host';
 
 const run = async () => {
   const args = process.argv.slice(3);
@@ -103,6 +104,7 @@ const run = async () => {
       const session = await createSession(token, user.id, { ipAddress: '127.0.0.1', userAgent: 'Studio Playwright' });
       const name = formatSecureCookieName('sessionId');
       const signed = await serializeSigned(name, token, env.NEXTAUTH_SECRET);
+      await verifyEmbeddedHost(browser);
       const page = await browser.newPage();
       await page
         .context()
