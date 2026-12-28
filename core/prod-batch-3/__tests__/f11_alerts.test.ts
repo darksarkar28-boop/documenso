@@ -80,3 +80,20 @@ it('fails closed on invalid setup, honors opt-out and bounds unavailable destina
   await expect.poll(() => counters.alertsFailed).toBe(32);
   expect(counters.alertsSent).toBe(0);
 });
+
+it('rolls the exact 256-sample window, limits tenants and discards state after rotation', () => {
+  let key = randomBytes(32).toString('hex');
+  const observer = createObserver({}, () => key);
+  observer.observe('old', 'GET', 500, 1000);
+  for (let i = 0; i < 256; i++) {
+    observer.observe('old', 'GET', 200, i);
+  }
+  expect(observer.snapshot('old')).toMatchObject({ samples: 256, errors: 0, slow: 0, p95: 243, p99: 253 });
+  for (let i = 0; i < 128; i++) {
+    observer.observe(String(i), 'GET', 200, i);
+  }
+  expect(observer.snapshot('old').samples).toBe(0);
+  expect(observer.snapshot('127').samples).toBe(1);
+  key = randomBytes(32).toString('hex');
+  expect(observer.snapshot('127').samples).toBe(0);
+});

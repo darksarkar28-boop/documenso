@@ -7,6 +7,7 @@ import { reserveSpan, samplingDivisor } from './f11_sampling';
 type Environment = Record<string, string | undefined>;
 type Sample = { duration: number; status: number };
 type Window = {
+  nextSample: number;
   alertsSent: number;
   alertsFailed: number;
   alertsDropped: number;
@@ -35,6 +36,7 @@ const collector = (env: Environment) => {
   }
 };
 const createWindow = (): Window => ({
+  nextSample: 0,
   alertsSent: 0,
   alertsFailed: 0,
   alertsDropped: 0,
@@ -50,10 +52,33 @@ export const createObserver = (env: Environment, secret: () => string) => {
   const endpoint = collector(env);
   const sink = r07Sink(env);
   const notify = alertDispatcher(sink);
-  const windows = new Map<string, Window>();
-  const keyFor = (tenant: string) => hmacSha256Hex(`studio:telemetry:v1:${tenant}`, secret());
+  // Derive once per active tenant. Discard the cache on signing-key
+  // rotation and never copy the raw map key into a span or alert.
+  const windows = new Map<string, { id: string; window: Window }>();
+  let generation: string | undefined;
+  function find(tenant: string, record: boolean) {
+    const signingKey = secret();
+    if (generation !== signingKey) {
+      windows.clear();
+      generation = signingKey;
+    }
+    const saved = windows.get(tenant);
+    const entry = saved ?? { id: hmacSha256Hex(`studio:telemetry:v1:${tenant}`, signingKey), window: createWindow() };
+    if (record) {
+      windows.delete(tenant);
+      if (windows.size >= 128) {
+        const oldest = windows.keys().next().value;
+        if (oldest !== undefined) {
+          windows.delete(oldest);
+        }
+      }
+      windows.set(tenant, entry);
+    }
+    return entry;
+  }
   const queue: Queued[] = [];
   let flushing = false;
+  let scheduled: ReturnType<typeof setTimeout> | undefined;
 
   // The exporter never holds up an authenticated request or retains its body.
   const flush = async () => {
@@ -108,22 +133,11 @@ export const createObserver = (env: Environment, secret: () => string) => {
   };
 
   const observe = (tenant: string, method: string, status: number, duration: number, windowBreach?: AlertReason) => {
-    const id = keyFor(tenant);
+    const { id, window } = find(tenant, true);
     const now = Date.now();
-    const window = windows.get(id) ?? createWindow();
-    windows.delete(id);
-    if (windows.size >= 128) {
-      const oldest = windows.keys().next().value;
-      if (oldest) {
-        windows.delete(oldest);
-      }
-    }
-    windows.set(id, window);
     window.updated = now;
-    window.recent.push({ duration, status });
-    if (window.recent.length > 256) {
-      window.recent.shift();
-    }
+    window.recent[window.nextSample] = { duration, status };
+    window.nextSample = (window.nextSample + 1) % 256;
     const reason = windowBreach ?? (status >= 500 ? 'service-error' : duration >= 1000 ? 'slow-request' : undefined);
     if (reason) {
       notify(id, reason, status, duration, window);
@@ -161,13 +175,23 @@ export const createObserver = (env: Environment, secret: () => string) => {
         events: breach ? [{ name: 'studio.slo.breach', timeUnixNano: String(end) }] : [],
       },
     });
-    if (!flushing && queue.length === 1) {
-      queueMicrotask(() => void flush());
+    if (!flushing) {
+      if (queue.length >= 32) {
+        clearTimeout(scheduled);
+        scheduled = undefined;
+        void flush();
+      } else if (!scheduled) {
+        // Coalesce sparse samples without delaying the observed request.
+        scheduled = setTimeout(() => {
+          scheduled = undefined;
+          void flush();
+        }, 25);
+      }
     }
   };
 
   const snapshot = (tenant: string) => {
-    const window = windows.get(keyFor(tenant)) ?? createWindow();
+    const { window } = find(tenant, false);
     const times = window.recent.map((sample) => sample.duration).sort((a, b) => a - b);
     const percentile = (p: number) => Math.round((times[Math.ceil(times.length * p) - 1] ?? 0) * 100) / 100;
     return {
