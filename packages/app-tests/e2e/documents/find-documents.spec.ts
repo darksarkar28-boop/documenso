@@ -1125,15 +1125,12 @@ test.describe('Find Documents UI - Tab Counts Consistency', () => {
 
 test.describe('Find Documents UI - Sender Filter', () => {
   test('sender filter should narrow results correctly', async ({ page }) => {
-    const { team, owner } = await seedTeam({ createTeamMembers: 2 });
+    const { team, owner, organisation } = await seedTeam({ createTeamMembers: 2 });
 
-    const org = await prisma.organisation.findFirstOrThrow({
-      where: { teams: { some: { id: team.id } } },
-      include: { members: { include: { user: true }, orderBy: { id: 'asc' } } },
-    });
-
-    const member1 = org.members[1].user;
-    const member2 = org.members[2].user;
+    // Generated membership IDs do not establish which account owns the team.
+    const senders = organisation.members.map(({ user }) => user).filter((user) => user.id !== owner.id);
+    expect(senders).toHaveLength(2);
+    const [member1, member2] = senders;
 
     const { user: outsideUser } = await seedUser();
 
