@@ -60,27 +60,65 @@ const run = () => {
       query('postgres', `CREATE DATABASE ${database} TEMPLATE template0;`);
       created.push(database);
     }
-    const month = '2027-01';
+    // Include both sides of a year boundary. A shard number is local to a
+    // month, so using only LIST(shard) would put different months together.
+    const boundaries = ['2026-12', '2027-01', '2027-02', '2027-03'];
     const partitions = new Set<string>();
+    const cases: { tenant: string; month: string; shard: number; leaf: string }[] = [];
     const sql = [
-      `CREATE TABLE event_store (tenant_id text NOT NULL, item integer NOT NULL, shard integer NOT NULL, detail jsonb NOT NULL, PRIMARY KEY(tenant_id,item,shard)) PARTITION BY LIST(shard);`,
+      'CREATE TABLE event_store (tenant_id text NOT NULL, occurred_on date NOT NULL, item integer NOT NULL, shard integer NOT NULL, detail jsonb NOT NULL, PRIMARY KEY(tenant_id,occurred_on,item,shard)) PARTITION BY RANGE(occurred_on);',
     ];
-    for (let i = 0; i < 8; i++) {
-      const tenant = `drill_${i}`;
-      const { shardIndex, partitionName } = computeTenantShardPartition(tenant, 16, month);
-      assert(/^p_\d{4}_\d{2}_s\d{3}$/.test(partitionName));
-      if (!partitions.has(partitionName)) {
-        sql.push(`CREATE TABLE ${partitionName} PARTITION OF event_store FOR VALUES IN (${shardIndex});`);
-        partitions.add(partitionName);
-      }
+    for (const [index, month] of boundaries.slice(0, -1).entries()) {
+      const parent = `events_${month.replace('-', '_')}`;
+      const next = boundaries[index + 1];
       sql.push(
-        `INSERT INTO event_store SELECT '${tenant}',n,${shardIndex},jsonb_build_object('ordinal',n,'period','${month}') FROM generate_series(1,128) n;`,
+        `CREATE TABLE ${parent} PARTITION OF event_store FOR VALUES FROM ('${month}-01') TO ('${next}-01') PARTITION BY LIST(shard);`,
       );
+      for (let i = 0; i < 8; i++) {
+        const tenant = `drill_${i}`;
+        const { shardIndex, partitionName } = computeTenantShardPartition(tenant, 16, month);
+        assert(/^p_\d{4}_\d{2}_s\d{3}$/.test(partitionName));
+        if (!partitions.has(partitionName)) {
+          sql.push(`CREATE TABLE ${partitionName} PARTITION OF ${parent} FOR VALUES IN (${shardIndex});`);
+          partitions.add(partitionName);
+        }
+        cases.push({ tenant, month, shard: shardIndex, leaf: partitionName });
+        sql.push(
+          `INSERT INTO event_store SELECT '${tenant}', CASE WHEN n<=64 THEN DATE '${month}-01' ELSE DATE '${next}-01'-1 END, n,${shardIndex},jsonb_build_object('ordinal',n,'period','${month}') FROM generate_series(1,128) n;`,
+        );
+      }
     }
     query(source, sql.join('\n'));
-    const select = 'SELECT tenant_id,item,shard,tableoid::regclass,detail FROM event_store ORDER BY tenant_id,item;';
+    const select =
+      'SELECT tenant_id,occurred_on,item,shard,tableoid::regclass,detail FROM event_store ORDER BY tenant_id,occurred_on,item;';
     const original = query(source, select);
-    assert.equal(original.split('\n').length, 1024);
+    assert.equal(original.split('\n').length, cases.length * 128);
+    const checkRouting = (database: string) => {
+      const queries = cases.map(
+        ({ tenant, month, shard }) =>
+          `SELECT tableoid::regclass,count(*),count(DISTINCT occurred_on) FROM event_store WHERE tenant_id='${tenant}' AND occurred_on>=DATE '${month}-01' AND occurred_on< (DATE '${month}-01'+INTERVAL '1 month')::date AND shard=${shard} GROUP BY tableoid;`,
+      );
+      assert.deepEqual(
+        query(database, queries.join('\n')).split('\n'),
+        cases.map(({ leaf }) => `${leaf}|128|2`),
+      );
+      const indexes = query(
+        database,
+        "SELECT count(*) FROM pg_partition_tree('event_store') t JOIN pg_index i ON i.indrelid=t.relid WHERE t.isleaf AND i.indisprimary AND i.indisvalid;",
+      );
+      assert.equal(Number(indexes), partitions.size);
+      // Check that a point query visits exactly the expected physical table.
+      const { tenant, month, shard, leaf } = cases[8];
+      const plan = JSON.parse(
+        query(
+          database,
+          `EXPLAIN (ANALYZE, FORMAT JSON) SELECT detail FROM event_store WHERE tenant_id='${tenant}' AND occurred_on=DATE '${month}-01' AND shard=${shard} AND item=1;`,
+        ),
+      )[0].Plan;
+      assert.equal(plan['Relation Name'], leaf);
+      assert.equal(plan['Actual Rows'], 1);
+    };
+    checkRouting(source);
     const started = performance.now();
     const dump = invoke('pg_dump', source, ['--format=custom', '--no-owner', '--no-privileges']);
     const key = randomBytes(32).toString('hex');
@@ -104,8 +142,9 @@ const run = () => {
     assert.equal(digest(query(restored, select)), digest(original));
     const restoredPartitions = query(restored, "SELECT count(*) FROM pg_partition_tree('event_store') WHERE isleaf;");
     assert.equal(Number(restoredPartitions), partitions.size);
+    checkRouting(restored);
     const recoveryMs = Math.round(performance.now() - restoreStart);
-    const summary = `### Studio storage recovery\n\nRestored 1,024 synthetic rows for 8 tenants across ${partitions.size} partitions. Backup took ${backupMs} ms and restore with verification took ${recoveryMs} ms. The full row digest matched. A damaged authentication tag was rejected and a post-snapshot update was excluded. This drill covers local snapshot recovery only.\n`;
+    const summary = `### Studio storage recovery\n\nRestored ${cases.length * 128} synthetic rows for 8 tenants in 3 monthly partitions and ${partitions.size} shard partitions. Verified boundary dates, primary indexes and point-query partition pruning before and after restore. Backup took ${backupMs} ms and restore with verification took ${recoveryMs} ms. The full row digest matched. A damaged authentication tag was rejected and a post-snapshot update was excluded. This drill covers local snapshot recovery only.\n`;
     console.log(summary);
     if (env.GITHUB_STEP_SUMMARY) {
       appendFileSync(env.GITHUB_STEP_SUMMARY, summary);
