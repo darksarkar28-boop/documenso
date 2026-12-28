@@ -28,6 +28,11 @@ export const createF21EdgeCachingRoute = (deps: {
 
   const buildSubApp = (): Hono => {
     const sub = new Hono();
+    // Tenant data is cached behind the authorization check, never by a shared HTTP proxy.
+    sub.use('*', async (c, next) => {
+      c.header('Cache-Control', 'private, no-store');
+      await next();
+    });
 
     const authenticateRequest = async (
       c: { req: { header: (name: string) => string | undefined } },

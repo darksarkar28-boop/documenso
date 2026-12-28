@@ -23,3 +23,27 @@ it('rejects impossible cache counters and caller promotion to optimal', () => {
   ).toBe(false);
   expect(f21UpdateSchema.safeParse({ expectedVersion: 1, status: 'OPTIMAL' }).success).toBe(false);
 });
+
+it('bounds distinct in-flight reads while admitting duplicates and preserving a replacement after invalidation', async () => {
+  const read = singleflight<number>(1);
+  const deferred = () => {
+    let finish!: (value: number) => void;
+    const promise = new Promise<number>((resolve) => {
+      finish = resolve;
+    });
+    return { promise, finish };
+  };
+  const older = deferred();
+  const newer = deferred();
+  const initial = read('a', () => older.promise);
+  expect(read('a', () => Promise.resolve(0))).toBe(initial);
+  await expect(read('b', () => Promise.resolve(0))).rejects.toThrow('Concurrent read limit');
+  read.invalidate('a');
+  const current = read('a', () => newer.promise);
+  older.finish(1);
+  expect(await initial).toBe(1);
+  expect(read('a', () => Promise.resolve(0))).toBe(current);
+  newer.finish(2);
+  expect(await current).toBe(2);
+  expect(await read('b', () => Promise.resolve(3))).toBe(3);
+});

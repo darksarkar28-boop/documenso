@@ -279,9 +279,23 @@ export const createF21EdgeCachingService = (deps: {
   ): Promise<F21ServiceResult<{ record: FeatureStateRow; auditValid: boolean }>> => {
     const startMark = performance.now();
     const load = () => deps.repository.findByIdForTenant(principal.tenantId, id);
-    const record = await read(JSON.stringify([principal.tenantId, id]), () =>
-      deps.cache ? deps.cache.read(principal.tenantId, id, load) : load(),
-    );
+    let record: FeatureStateRow | null;
+    try {
+      record = await read(JSON.stringify([principal.tenantId, id]), () =>
+        deps.cache ? deps.cache.read(principal.tenantId, id, load) : load(),
+      );
+    } catch (error) {
+      if (!(error instanceof FlightLimit)) {
+        throw error;
+      }
+      return {
+        ok: false,
+        status: 503,
+        code: 'READ_CAPACITY',
+        message: 'Concurrent read limit reached. Retry shortly.',
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
 
     if (!record) {
       return {
@@ -491,12 +505,20 @@ export const createF21EdgeCachingService = (deps: {
   };
 };
 
-export const singleflight = <T>() => {
+class FlightLimit extends Error {}
+
+export const singleflight = <T>(capacity = 256) => {
+  if (!Number.isSafeInteger(capacity) || capacity < 1) {
+    throw new RangeError('Invalid request capacity');
+  }
   const pending = new Map<string, Promise<T>>();
   const read = (key: string, load: () => Promise<T>) => {
     const current = pending.get(key);
     if (current) {
       return current;
+    }
+    if (pending.size >= capacity) {
+      return Promise.reject<T>(new FlightLimit('Concurrent read limit reached'));
     }
     const request = Promise.resolve()
       .then(load)

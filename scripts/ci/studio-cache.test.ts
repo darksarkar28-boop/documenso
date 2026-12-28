@@ -1,8 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { appendFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { env as processEnvironment } from 'node:process';
 import { prisma } from '@documenso/prisma';
+import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import Redis from 'ioredis';
 import { expect, it } from 'vitest';
@@ -51,18 +53,24 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
   const headers = credentials(tenant);
   const first = new BenchmarkCache(redis, encryptionKey);
   const second = new BenchmarkCache(redis, encryptionKey);
-  const app = new Hono();
-  const guard = createLiveDocumensoAuthGuard(env);
-  app.use('*', protectProductionMutations(guard, postgresTenantPolicy(prisma)));
-  app.route(
-    '/',
-    createIsolatedF21App({
-      authGuard: tenantFeatureGuard(guard, 'R33-F21', env),
-      prismaClient: prisma as unknown as Batch5PrismaClientLike,
-      cache: first,
-      getSigningSecret: () => secret,
-    }),
-  );
+  const listeners: ReturnType<typeof serve>[] = [];
+  const keys = new Set<string>();
+  const mounted = (cache?: BenchmarkCache) => {
+    const app = new Hono();
+    const guard = createLiveDocumensoAuthGuard(env);
+    app.use('*', protectProductionMutations(guard, postgresTenantPolicy(prisma)));
+    app.route(
+      '/',
+      createIsolatedF21App({
+        authGuard: tenantFeatureGuard(guard, 'R33-F21', env),
+        prismaClient: prisma as unknown as Batch5PrismaClientLike,
+        cache,
+        getSigningSecret: () => secret,
+      }),
+    );
+    return app;
+  };
+  const app = mounted(first);
   const path = '/documenso/edge-caching';
   const alias = '/documenso/edge-caching-streaming-latency-optimization';
   let redisKey = '';
@@ -140,18 +148,89 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
       appendFileSync(processEnvironment.GITHUB_STEP_SUMMARY, summary);
     }
     console.log(summary);
+    // Two independent Hono apps share only PostgreSQL and Redis. Run an
+    // equivalent pair without Redis to isolate HTTP and auth overhead.
+    const extraIds: string[] = [id];
+    for (let i = 1; i < 4; i++) {
+      const extra = await app.request(path, {
+        method: 'POST',
+        headers: { ...headers, 'idempotency-key': randomUUID() },
+        body: JSON.stringify({
+          routePattern: `/reports/private-${i}`,
+          cacheTier: 'HYBRID_SINGLEFLIGHT',
+          ttlSeconds: 60,
+          baselineP95Ms: 100,
+          observedP95Ms: 95,
+        }),
+      });
+      expect(extra.status).toBe(201);
+      const nextId = String((await extra.json()).record.id);
+      extraIds.push(nextId);
+      keys.add(benchmarkKey(tenant, nextId));
+    }
+    const startHost = async (cache?: BenchmarkCache) => {
+      const service = mounted(cache);
+      const server = serve({ hostname: '127.0.0.1', port: 0, fetch: service.fetch });
+      listeners.push(server);
+      await once(server, 'listening');
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        throw new Error('Expected a loopback port');
+      }
+      return `http://127.0.0.1:${address.port}`;
+    };
+    const plain = [await startHost(), await startHost()];
+    const hosts = [await startHost(first), await startHost(second)];
+    const get = async (origin: string, recordId: string, version: number, route: string) => {
+      const start = performance.now();
+      const response = await fetch(`${origin}${route}/${recordId}`, { headers });
+      const result = await response.json();
+      const ms = performance.now() - start;
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toContain('no-store');
+      expect(result).toMatchObject({ auditValid: true, record: { id: recordId, tenant_id: tenant, version } });
+      return ms;
+    };
+    const batch = (origins: string[], offset: number) =>
+      Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          get(origins[i % 2], extraIds[(Math.floor(i / 2) + offset) % 4], 1, offset % 2 ? path : alias),
+        ),
+      );
+    const directHttp: number[] = [],
+      cachedHttp: number[] = [];
+    for (let i = 0; i < 32; i++) {
+      if (i % 2 === 0) {
+        directHttp.push(...(await batch(plain, i)));
+      }
+      cachedHttp.push(...(await batch(hosts, i)));
+      if (i % 2 !== 0) {
+        directHttp.push(...(await batch(plain, i)));
+      }
+    }
+    const httpBaseline = p95(directHttp);
+    const httpCached = p95(cachedHttp);
+    const reduction = 100 * (1 - httpCached / httpBaseline);
+    const report = `Loopback HTTP P95 across two app instances and four records (256 requests per mode at concurrency 8, including first reads) was ${httpBaseline.toFixed(2)} ms with coalescing alone and ${httpCached.toFixed(2)} ms with the versioned cache. Reduction was ${reduction.toFixed(1)}%. The 40% target was ${reduction >= 40 ? 'met' : 'missed'} on this fixture. Deployment latency needs separate measurement.\n`;
+    console.log(report);
+    if (processEnvironment.GITHUB_STEP_SUMMARY) {
+      appendFileSync(processEnvironment.GITHUB_STEP_SUMMARY, report);
+    }
+
     const patch = async (expectedVersion: number, status: string) =>
       app.request(url, { method: 'PATCH', headers, body: JSON.stringify({ expectedVersion, status }) });
     expect((await patch(1, 'WARMING')).status).toBe(200);
     expect(await redis.get(redisKey)).toBeNull();
     expect(await second.read(tenant, id, load)).toMatchObject({ version: 2, status: 'WARMING' });
+    await get(hosts[1], id, 2, path);
     expect((await patch(2, 'PURGED')).status).toBe(200);
     expect(await redis.get(redisKey)).toBeNull();
     expect(await second.read(tenant, id, load)).toMatchObject({ version: 3, status: 'PURGED' });
     expect(await redis.get(redisKey)).toBeNull();
+    await get(hosts[0], id, 3, alias);
     expect((await patch(3, 'WARMING')).status).toBe(200);
     expect(await second.read(tenant, id, load)).toMatchObject({ version: 4 });
-    await redis.del(redisKey);
+    await redis.del(redisKey, ...keys);
     redis.disconnect();
     expect((await app.request(url, { headers })).status).toBe(200);
     expect(
@@ -159,8 +238,11 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
     ).toBe(200);
     expect(await second.read(tenant, id, load)).toBeNull();
   } finally {
+    for (const listener of listeners) {
+      listener.close();
+    }
     if (redisKey && redis.status === 'ready') {
-      await redis.del(redisKey);
+      await redis.del(redisKey, ...keys);
     }
     redis.disconnect();
     await prisma.documensoPerfBenchmarkRunsF21.deleteMany({ where: { tenant_id: tenant } });
