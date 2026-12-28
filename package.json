@@ -103,6 +103,7 @@
     "zod-prisma-types": "3.3.5"
   },
   "dependencies": {
+    "postgres": "3.4.8",
     "@ai-sdk/google-vertex": "5.0.48",
     "@documenso/prisma": "*",
     "@libpdf/core": "^0.5.3",

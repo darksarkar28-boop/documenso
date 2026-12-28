@@ -276,7 +276,7 @@ export const createF21EdgeCachingService = (deps: {
   const getBenchmarkRun = async (
     principal: ProdPrincipal,
     id: string,
-  ): Promise<F21ServiceResult<{ record: FeatureStateRow; auditValid: boolean }>> => {
+  ): Promise<F21ServiceResult<{ record: FeatureStateRow; auditValid: boolean; verifiedJson?: string }>> => {
     const startMark = performance.now();
     const load = () => deps.repository.findByIdForTenant(principal.tenantId, id);
     let record: FeatureStateRow | null;
@@ -307,15 +307,18 @@ export const createF21EdgeCachingService = (deps: {
       };
     }
 
-    const payload = record.payload_json as Partial<F21PayloadState>;
-    const verification = verifyAuditChain(payload.auditChain ?? []);
+    const verifiedJson = deps.cache?.verifiedJson(record);
+    const auditValid =
+      verifiedJson !== undefined ||
+      verifyAuditChain((record.payload_json as Partial<F21PayloadState>).auditChain ?? []).valid;
 
     return {
       ok: true,
       status: 200,
       data: {
         record,
-        auditValid: verification.valid,
+        auditValid,
+        verifiedJson,
       },
       latencyMs: measureServerLatencyMs(startMark),
     };

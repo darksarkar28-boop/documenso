@@ -1,9 +1,11 @@
 import { prisma } from '@documenso/prisma';
 import Redis from 'ioredis';
+import postgres from 'postgres';
 import { z } from 'zod';
 import type { FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import { decryptAes256Gcm, encryptAes256Gcm, sha256Hex } from '../prod-batch-1/shared_primitives';
 import { progressHistory } from '../prod-foundation/progress';
+import { type EdgeInvalidator, edgeInvalidator } from './f21_cdn';
 
 const encrypted = z.object({
   ivHex: z.string().regex(/^[0-9a-f]{24}$/),
@@ -15,20 +17,63 @@ const encrypted = z.object({
     .regex(/^[0-9a-f]+$/),
 });
 type Header = Omit<FeatureStateRow, 'payload_json'>;
+// Optional direct primary connection for narrow prepared version reads.
+export function primaryHeaders(connection: string) {
+  const url = new URL(connection);
+  if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.search || url.hash) {
+    throw new Error('Expected a direct PostgreSQL URL');
+  }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const sql = postgres(connection, {
+    max: 2,
+    idle_timeout: 20,
+    connect_timeout: 2,
+    prepare: true,
+    ssl: local ? false : { rejectUnauthorized: true },
+    connection: { statement_timeout: 1500 },
+  });
+  return {
+    async read(tenant: string, ids: string[]): Promise<Header[]> {
+      return await sql<
+        Header[]
+      >`SELECT id,tenant_id,idempotency_key,status,version,request_hash,audit_checksum,deleted_at,
+       created_at AT TIME ZONE 'UTC' AS created_at, updated_at AT TIME ZONE 'UTC' AS updated_at
+     FROM documenso_perf_benchmark_runs_f21
+     WHERE tenant_id=${tenant} AND deleted_at IS NULL AND id IN ${sql(ids)}`;
+    },
+    close: () => sql.end({ timeout: 2 }),
+  };
+}
 type HeaderRequest = {
   id: string;
   resolve: (value: Header | null) => void;
   reject: (error: unknown) => void;
 };
-type Entry = { digest: string; expires: number; data: string };
+type Entry = { digest: string; expires: number; data: string; serialized: string };
 export const benchmarkKey = (tenant: string, id: string) => `studio:f21:v1:${sha256Hex(JSON.stringify([tenant, id]))}`;
 const identity = (header: Header) =>
-  JSON.stringify([header.tenant_id, header.id, header.version, header.audit_checksum]);
+  JSON.stringify([
+    header.tenant_id,
+    header.id,
+    header.version,
+    header.audit_checksum,
+    header.status,
+    header.updated_at,
+    header.created_at,
+    header.request_hash,
+    header.idempotency_key,
+  ]);
 
 // PostgreSQL still authorizes every record and supplies the current version.
 // Only large JSON payloads can come from the short-lived caches.
 export class BenchmarkCache {
   private readonly local = new Map<string, Entry>();
+  // Store only the immutable, verified representation. Auth and server
+  // latency belong to the current request and are never cached.
+  private readonly snapshots = new WeakMap<FeatureStateRow, string>();
+  verifiedJson(row: FeatureStateRow) {
+    return this.snapshots.get(row);
+  }
   private readonly pendingHeaders = new Map<string, HeaderRequest[]>();
 
   // Group same-turn reads per tenant before issuing the authorization query.
@@ -54,10 +99,13 @@ export class BenchmarkCache {
 
   private async loadHeaders(tenant: string, requests: HeaderRequest[]) {
     try {
-      const rows = await prisma.documensoPerfBenchmarkRunsF21.findMany({
-        where: { tenant_id: tenant, id: { in: [...new Set(requests.map((item) => item.id))] }, deleted_at: null },
-        omit: { payload_json: true },
-      });
+      const ids = [...new Set(requests.map((item) => item.id))];
+      const rows =
+        (await this.primary?.read(tenant, ids).catch(() => undefined)) ??
+        (await prisma.documensoPerfBenchmarkRunsF21.findMany({
+          where: { tenant_id: tenant, id: { in: ids }, deleted_at: null },
+          omit: { payload_json: true },
+        }));
       const byId = new Map(rows.map((row) => [row.id, row]));
       for (const request of requests) {
         request.resolve(byId.get(request.id) ?? null);
@@ -72,6 +120,8 @@ export class BenchmarkCache {
   constructor(
     private readonly redis: Redis,
     private readonly secret: string,
+    private readonly edge?: EdgeInvalidator,
+    private readonly primary?: ReturnType<typeof primaryHeaders>,
   ) {
     if (secret.trim().length < 32) {
       throw new Error('A dedicated cache encryption key is required');
@@ -93,7 +143,7 @@ export class BenchmarkCache {
     const key = benchmarkKey(tenant, id);
     this.local.delete(key);
     // A failed purge cannot override a version change or tombstone in PostgreSQL.
-    await this.redis.del(key).catch(() => undefined);
+    await Promise.allSettled([this.redis.del(key), this.edge?.invalidate(key)]);
   }
 
   async read(tenant: string, id: string, load: () => Promise<FeatureStateRow | null>): Promise<FeatureStateRow | null> {
@@ -111,7 +161,15 @@ export class BenchmarkCache {
     const cached = this.local.get(key);
     if (cached && cached.digest === digest && cached.expires > Date.now()) {
       this.remember(key, cached);
-      return { ...head, payload_json: JSON.parse(cached.data) };
+      // Materialize a copy only for object consumers. HTTP can use the original verified bytes.
+      const row = {
+        ...head,
+        get payload_json() {
+          return JSON.parse(cached.data);
+        },
+      };
+      this.snapshots.set(row, cached.serialized);
+      return row;
     }
     this.local.delete(key);
     const sealed = await this.redis.get(key).catch(() => null);
@@ -122,7 +180,12 @@ export class BenchmarkCache {
         if (decoded.digest === digest && decoded.expires > Date.now()) {
           const row = { ...head, payload_json: decoded.payload };
           if (progressHistory(row)) {
-            this.remember(key, { digest, expires: decoded.expires, data: JSON.stringify(decoded.payload) });
+            this.remember(key, {
+              digest,
+              expires: decoded.expires,
+              data: JSON.stringify(decoded.payload),
+              serialized: JSON.stringify(row),
+            });
             return row;
           }
         }
@@ -143,7 +206,7 @@ export class BenchmarkCache {
     const encoded = JSON.stringify({ digest, expires, payload: row.payload_json });
     if (Buffer.byteLength(encoded) <= 65536) {
       const value = JSON.stringify(encryptAes256Gcm(encoded, this.secret));
-      this.remember(key, { digest, expires, data: JSON.stringify(row.payload_json) });
+      this.remember(key, { digest, expires, data: JSON.stringify(row.payload_json), serialized: JSON.stringify(row) });
       await this.redis.set(key, value, 'EX', ttl).catch(() => undefined);
     }
     return row;
@@ -177,6 +240,7 @@ export const connectBenchmarkCache = (env: Record<string, string | undefined>) =
   }
   const redis = new Redis(url, {
     lazyConnect: true,
+    enableAutoPipelining: true,
     connectTimeout: 200,
     commandTimeout: 200,
     maxRetriesPerRequest: 0,
@@ -185,5 +249,6 @@ export const connectBenchmarkCache = (env: Record<string, string | undefined>) =
   redis.on('error', () => {
     /* Database reads remain available during a cache outage. */
   });
-  return new BenchmarkCache(redis, key);
+  const urlPrimary = env.DOCUMENSO_BENCHMARK_PRIMARY_URL;
+  return new BenchmarkCache(redis, key, edgeInvalidator(env), urlPrimary ? primaryHeaders(urlPrimary) : undefined);
 };

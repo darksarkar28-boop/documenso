@@ -1,5 +1,5 @@
-import { createHmac, webcrypto } from 'node:crypto';
-import { hashString } from '@documenso/lib/server-only/auth/hash';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { hashString, lookupApiToken } from '@documenso/lib/server-only/auth/hash';
 
 export type ProdRole = 'viewer' | 'member' | 'manager' | 'admin';
 
@@ -140,14 +140,10 @@ export const verifyProdBearerToken = async (
     return null;
   }
 
-  const key = await webcrypto.subtle.importKey(
-    'raw',
-    Buffer.from(secret, 'utf8'),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['verify'],
-  );
-  if (!(await webcrypto.subtle.verify('HMAC', key, signature, Buffer.from(encoded, 'ascii')))) {
+  // Avoid importing a CryptoKey and dispatching to the worker pool for
+  // every small, authenticated HTTP read. Still verify every signature.
+  const expected = createHmac('sha256', secret).update(encoded, 'ascii').digest();
+  if (signature.length !== expected.length || !timingSafeEqual(signature, expected)) {
     return null;
   }
 
@@ -255,9 +251,8 @@ export const createProdAuthGuard = (deps: ProdAuthDependencies) => {
       (rawApiKey || (bearerToken && !bearerToken.startsWith('v1.')))
     ) {
       const candidateKey = rawApiKey || bearerToken;
-      const record = /^api_[A-Za-z0-9_-]{16,128}$/.test(candidateKey)
-        ? await deps.findApiTokenByHash(hashApiTokenSha512(candidateKey))
-        : null;
+      const hash = await lookupApiToken(candidateKey);
+      const record = hash ? await deps.findApiTokenByHash(hash) : null;
 
       if (record) {
         const effectiveUser = record.user ?? record.team.organisation.owner;

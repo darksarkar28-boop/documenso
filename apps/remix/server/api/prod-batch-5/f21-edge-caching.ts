@@ -153,6 +153,11 @@ export const createF21EdgeCachingRoute = (deps: {
         );
       }
 
+      if (result.data.verifiedJson) {
+        // The static section comes exclusively from JSON.stringify on a verified row.
+        const json = `{"feature":"R33-F21","record":${result.data.verifiedJson},"auditValid":true,"latencyMs":${JSON.stringify(result.latencyMs)}}`;
+        return c.body(json, 200, { ...auth.headers, 'Content-Type': 'application/json; charset=UTF-8' });
+      }
       return c.json(
         {
           feature: F21_FEATURE_CODE,

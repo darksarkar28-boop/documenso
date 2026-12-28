@@ -6,9 +6,8 @@ import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '../../constants/teams';
 // temporary choice for testing only
 import * as timeConstants from '../../constants/time';
 import { AppError, AppErrorCode } from '../../errors/app-error';
-import { alphaid } from '../../universal/id';
 import { buildTeamWhereQuery } from '../../utils/teams';
-import { hashString } from '../auth/hash';
+import { deriveApiToken, generateApiToken } from '../auth/hash';
 
 type TimeConstants = typeof timeConstants & {
   [key: string]: number | Duration;
@@ -22,10 +21,6 @@ type CreateApiTokenInput = {
 };
 
 export const createApiToken = async ({ userId, teamId, tokenName, expiresIn }: CreateApiTokenInput) => {
-  const apiToken = `api_${alphaid(16)}`;
-
-  const hashedToken = hashString(apiToken);
-
   const timeConstantsRecords: TimeConstants = timeConstants;
 
   const team = await prisma.team.findFirst({
@@ -42,10 +37,13 @@ export const createApiToken = async ({ userId, teamId, tokenName, expiresIn }: C
     });
   }
 
+  const apiToken = generateApiToken();
+  const hashedToken = await deriveApiToken(apiToken);
   const storedToken = await prisma.apiToken.create({
     data: {
       name: tokenName,
       token: hashedToken,
+      algorithm: 'PBKDF2_SHA512',
       expires: expiresIn ? DateTime.now().plus(timeConstantsRecords[expiresIn]).toJSDate() : null,
       userId,
       teamId,
