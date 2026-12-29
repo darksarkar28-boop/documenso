@@ -1,7 +1,7 @@
 import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { z } from 'zod';
 
-const configuration = z.object({
+export const archiveConfig = z.object({
   DOCUMENSO_BACKUP_BUCKET: z.string().min(3).max(63),
   DOCUMENSO_BACKUP_OWNER: z.string().regex(/^\d{12}$/),
   DOCUMENSO_BACKUP_REGION: z.string().regex(/^[a-z0-9-]+$/),
@@ -48,6 +48,9 @@ export const validateArchiveMetadata = (
   const data = parsed.data;
   const expiry = data.ObjectLockRetainUntilDate.getTime();
   if (
+    !Number.isSafeInteger(expected.days) ||
+    expected.days < 7 ||
+    expected.days > 3650 ||
     data.SSEKMSKeyId !== expected.keyArn ||
     !/^[0-9a-f]{64}$/.test(expected.checksum) ||
     Buffer.from(expected.checksum, 'hex').toString('base64') !== data.ChecksumSHA256 ||
@@ -73,13 +76,16 @@ export type VerifyArchive = (target: {
   checksum: string;
 }) => Promise<ArchiveReceipt | null>;
 
-export const createArchiveVerifier = (env: Record<string, string | undefined>): VerifyArchive | undefined => {
-  const parsed = configuration.safeParse(env);
+export const createArchiveVerifier = (
+  env: Record<string, string | undefined>,
+  transport?: S3Client,
+): VerifyArchive | undefined => {
+  const parsed = archiveConfig.safeParse(env);
   if (!parsed.success) {
     return undefined;
   }
   const settings = parsed.data;
-  const client = new S3Client({ region: settings.DOCUMENSO_BACKUP_REGION, maxAttempts: 2 });
+  const client = transport ?? new S3Client({ region: settings.DOCUMENSO_BACKUP_REGION, maxAttempts: 2 });
   return async ({ bucket, objectKey, days, checksum }) => {
     if (bucket !== settings.DOCUMENSO_BACKUP_BUCKET) {
       return null;

@@ -221,6 +221,7 @@ model WebhookCall {
 
 enum ApiTokenAlgorithm {
   SHA512
+  PBKDF2_SHA512
 }
 
 model ApiToken {
