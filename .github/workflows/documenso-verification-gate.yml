@@ -137,6 +137,9 @@ jobs:
           npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
 
+      - name: Verify placement delivery to 50 signed sessions
+        run: node --import tsx scripts/ci/verify-placement-latency.ts
+
       - name: Validate mounted Studio features on disposable PostgreSQL
         env:
           CI: 'true'

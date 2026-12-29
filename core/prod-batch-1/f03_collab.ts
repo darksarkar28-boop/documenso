@@ -1,12 +1,16 @@
 import type { Hono } from 'hono';
 import { WebSocket, WebSocketServer } from 'ws';
+import type { ProdAuthGuard } from '../prod-foundation/prod_auth_guard';
 import { f03UpdateSchema } from './f03_auto_fields';
+
+type Snapshot = { version: number; bytes: Buffer };
+type UpdateBatch = Map<string, Promise<Snapshot | null>>;
 
 // Loopback reverse-proxy target. A binary frame is a versioned UTF-8 JSON
 // delta. Never broadcast a writer's record to another principal.
-export function placementSockets(app: Hono, port: number) {
+export function placementSockets(app: Hono, port: number, guard?: ProdAuthGuard) {
   const server = new WebSocketServer({ host: '127.0.0.1', port, maxPayload: 131072, perMessageDeflate: false });
-  const peers = new Map<WebSocket, { key: string; refresh: () => Promise<void> }>();
+  const peers = new Map<WebSocket, { key: string; refresh: (batch?: UpdateBatch) => Promise<void> }>();
   server.on('connection', async (socket, request) => {
     const match = /^\/v1\/placements\/([A-Za-z0-9_-]{1,128})$/.exec(request.url ?? '');
     const authorization = request.headers.authorization,
@@ -22,11 +26,11 @@ export function placementSockets(app: Hono, port: number) {
       return;
     }
     const key = JSON.stringify([tenant, match[1]]);
-    const path = '/api/v2/documenso/auto-fields/' + match[1];
+    const path = `/api/v2/documenso/auto-fields/${match[1]}`;
     const headers = { authorization, 'x-tenant-id': tenant, 'content-type': 'application/json' };
     let busy = false;
     let version = 0;
-    const emit = (data: unknown) => {
+    const send = (bytes: Buffer) => {
       if (socket.readyState !== WebSocket.OPEN) {
         return;
       }
@@ -34,19 +38,52 @@ export function placementSockets(app: Hono, port: number) {
         socket.close(1013);
         return;
       }
-      socket.send(Buffer.from(JSON.stringify(data)));
+      socket.send(bytes);
     };
-    const refresh = async () => {
+    const emit = (data: unknown) => send(Buffer.from(JSON.stringify(data)));
+    const readSnapshot = async (): Promise<Snapshot | null> => {
+      const res = await app.request(path, { headers });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      const { record } = await res.json();
+      return { version: record.version, bytes: Buffer.from(JSON.stringify({ type: 'snapshot', version: 1, record })) };
+    };
+    // Only the live, scoped admin guard can enable sharing. Recheck every
+    // bearer before joining a read, even for another socket of the same actor.
+    // The GET still performs the envelope and membership checks for this actor.
+    const snapshotFor = async (batch?: UpdateBatch) => {
+      if (!guard || !batch) {
+        return readSnapshot();
+      }
+      const auth = await guard.authenticate(
+        { authorization, requestedTenantId: tenant },
+        { requiredRole: 'admin', expectedTenantId: tenant },
+      );
+      if (!auth.ok || auth.principal.tenantId !== tenant || auth.principal.authMethod !== 'hmac_bearer') {
+        return null;
+      }
+      const { actorId, email, roles } = auth.principal;
+      const scope = JSON.stringify([key, actorId, email, roles]);
+      const pending = batch.get(scope);
+      if (pending) {
+        return pending;
+      }
+      const read = readSnapshot();
+      batch.set(scope, read);
+      return read;
+    };
+    const refresh = async (batch?: UpdateBatch) => {
       try {
-        const res = await app.request(path, { headers });
-        if (!res.ok) {
+        const snapshot = await snapshotFor(batch);
+        if (!snapshot) {
           socket.close(1008, 'Access denied');
           return;
         }
-        const snapshot = await res.json();
-        if (snapshot.record.version > version) {
-          version = snapshot.record.version;
-          emit({ type: 'snapshot', version: 1, record: snapshot.record });
+        if (snapshot.version > version) {
+          version = snapshot.version;
+          send(snapshot.bytes);
         }
       } catch {
         socket.close(1011);
@@ -63,7 +100,7 @@ export function placementSockets(app: Hono, port: number) {
         emit({ type: 'retry' });
         return;
       }
-      let input;
+      let input: ReturnType<typeof f03UpdateSchema.parse>;
       try {
         const frame = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
         if (frame.version !== 1 || frame.type !== 'delta') {
@@ -88,7 +125,9 @@ export function placementSockets(app: Hono, port: number) {
           }
           return;
         }
-        await Promise.all([...peers.values()].filter((p) => p.key === key).map((p) => p.refresh()));
+        // A separate map per committed delta prevents stale joins across edits.
+        const batch: UpdateBatch = new Map();
+        await Promise.all([...peers.values()].filter((p) => p.key === key).map((p) => p.refresh(batch)));
       } catch {
         socket.close(1011);
       } finally {
