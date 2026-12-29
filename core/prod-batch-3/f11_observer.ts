@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import { hmacSha256Hex } from '../prod-batch-1/shared_primitives';
 
 import { type AlertReason, alertDispatcher, r07Sink } from './f11_alerts';
+import { collector, retainPriority, sendSpans } from './f11_priority';
 import { reserveSpan, samplingDivisor } from './f11_sampling';
 
 type Environment = Record<string, string | undefined>;
@@ -15,26 +16,12 @@ type Window = {
   exported: number;
   failed: number;
   skipped: number;
+  retained: number;
+  storageFailures: number;
   updated: number;
 };
-type Queued = { important: boolean; window: Window; span: Record<string, unknown> };
+type Queued = { tenantRef: string; important: boolean; window: Window; span: Record<string, unknown> };
 
-const collector = (env: Environment) => {
-  if (env.DOCUMENSO_DISABLE_TELEMETRY === 'true' || env.DOCUMENSO_DISABLE_TELEMETRY === '1') {
-    return;
-  }
-  try {
-    const url = new URL(env.DOCUMENSO_STUDIO_OTLP_ORIGIN ?? '');
-    if (url.username || url.password || url.search || url.hash || url.pathname !== '/') {
-      return;
-    }
-    if (url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === '127.0.0.1')) {
-      return new URL('/v1/traces', url);
-    }
-  } catch {
-    return;
-  }
-};
 const createWindow = (): Window => ({
   nextSample: 0,
   alertsSent: 0,
@@ -44,6 +31,8 @@ const createWindow = (): Window => ({
   exported: 0,
   failed: 0,
   skipped: 0,
+  retained: 0,
+  storageFailures: 0,
   updated: 0,
 });
 const shortId = (bytes: number) => randomBytes(bytes).toString('hex');
@@ -77,6 +66,21 @@ export const createObserver = (env: Environment, secret: () => string) => {
     return entry;
   }
   const queue: Queued[] = [];
+  const persist = async (items: Queued[]) => {
+    if (!items.length) {
+      return;
+    }
+    try {
+      await retainPriority(items.map(({ tenantRef, span }) => ({ tenantRef, span })));
+      for (const item of items) {
+        item.window.retained++;
+      }
+    } catch {
+      for (const item of items) {
+        item.window.storageFailures++;
+      }
+    }
+  };
   let flushing = false;
   let scheduled: ReturnType<typeof setTimeout> | undefined;
 
@@ -89,35 +93,12 @@ export const createObserver = (env: Environment, secret: () => string) => {
     try {
       while (queue.length) {
         const batch = queue.splice(0, 32);
-        let success = false;
-        try {
-          const response = await fetch(endpoint, {
-            method: 'POST',
-            redirect: 'error',
-            signal: AbortSignal.timeout(2000),
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              resourceSpans: [
-                {
-                  resource: { attributes: [{ key: 'service.name', value: { stringValue: 'documenso-studio' } }] },
-                  scopeSpans: [{ scope: { name: 'documenso.f11' }, spans: batch.map((item) => item.span) }],
-                },
-              ],
-            }),
-          });
-          if (response.status === 200) {
-            const result: unknown = await response.json();
-            success = Boolean(
-              result &&
-                typeof result === 'object' &&
-                (!('partialSuccess' in result) ||
-                  Number((result.partialSuccess as { rejectedSpans?: unknown })?.rejectedSpans ?? 0) === 0),
-            );
-          } else {
-            await response.body?.cancel();
-          }
-        } catch {
-          success = false;
+        const success = await sendSpans(
+          endpoint,
+          batch.map((item) => item.span),
+        );
+        if (!success) {
+          await persist(batch.filter((item) => item.important));
         }
         for (const item of batch) {
           if (success) {
@@ -151,12 +132,14 @@ export const createObserver = (env: Environment, secret: () => string) => {
       window.skipped++;
       return;
     }
-    if (!reserveSpan(queue, { important, window })) {
+    const reserved = reserveSpan(queue, { important, window });
+    if (!reserved && !important) {
       return;
     }
     const end = BigInt(now) * 1000000n;
     const start = end - BigInt(Math.round(duration * 1e6));
-    queue.push({
+    const item: Queued = {
+      tenantRef: id,
       important,
       window,
       span: {
@@ -172,9 +155,22 @@ export const createObserver = (env: Environment, secret: () => string) => {
           { key: 'http.response.status_code', value: { intValue: String(status) } },
         ],
         status: { code: status >= 500 ? 2 : 0 },
-        events: breach ? [{ name: 'studio.slo.breach', timeUnixNano: String(end) }] : [],
+        events: reason
+          ? [
+              {
+                name: 'studio.slo.breach',
+                timeUnixNano: String(end),
+                attributes: [{ key: 'studio.alert.reason', value: { stringValue: reason } }],
+              },
+            ]
+          : [],
       },
-    });
+    };
+    if (!reserved) {
+      void persist([item]);
+      return;
+    }
+    queue.push(item);
     if (!flushing) {
       if (queue.length >= 32) {
         clearTimeout(scheduled);
@@ -212,6 +208,8 @@ export const createObserver = (env: Environment, secret: () => string) => {
       accepted: window.exported,
       failed: window.failed,
       unsampled: window.skipped,
+      retained: window.retained,
+      storageFailures: window.storageFailures,
       updatedAt: window.updated ? new Date(window.updated).toISOString() : null,
     };
   };
