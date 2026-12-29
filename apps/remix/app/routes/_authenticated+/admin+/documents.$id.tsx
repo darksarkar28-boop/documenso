@@ -1,5 +1,4 @@
 import { downloadFile } from '@documenso/lib/client-only/download-file';
-import { unsafeGetEntireEnvelope } from '@documenso/lib/server-only/admin/get-entire-document';
 import { base64 } from '@documenso/lib/universal/base64';
 import { mapSecondaryIdToDocumentId } from '@documenso/lib/utils/envelope';
 import { trpc } from '@documenso/trpc/react';
@@ -11,7 +10,7 @@ import { useToast } from '@documenso/ui/primitives/use-toast';
 import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react';
 import { Trans } from '@lingui/react/macro';
-import { EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
+import { RecipientRole, SigningStatus } from '@prisma/client';
 import { DownloadIcon } from 'lucide-react';
 import { DateTime } from 'luxon';
 import { Link, redirect } from 'react-router';
@@ -23,22 +22,18 @@ import { AdminDocumentJobsTable } from '~/components/tables/admin-document-jobs-
 import { AdminDocumentLogsTable } from '~/components/tables/admin-document-logs-table';
 import { AdminDocumentRecipientsTable } from '~/components/tables/admin-document-recipients-table';
 
+import { adminActorId } from '~/middleware/admin';
+import { getAdminDocument } from '../../../../../../core/perf/edge_caching_streaming_latency_optimization_adapter';
 import type { Route } from './+types/documents.$id';
 
-export async function loader({ params }: Route.LoaderArgs) {
+export async function loader({ params, context }: Route.LoaderArgs) {
   const id = params.id;
 
   if (!id || !id.startsWith('envelope_')) {
     throw redirect('/admin/documents');
   }
 
-  const envelope = await unsafeGetEntireEnvelope({
-    id: {
-      type: 'envelopeId',
-      id,
-    },
-    type: EnvelopeType.DOCUMENT,
-  });
+  const envelope = await getAdminDocument(id, context.get(adminActorId));
 
   return { envelope };
 }
