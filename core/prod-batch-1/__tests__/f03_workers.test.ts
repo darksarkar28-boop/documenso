@@ -72,8 +72,10 @@ it('delivers committed REST and remote worker edits, resumes, and denies a revok
     };
     const receive = async (c: WebSocket, version: number) => {
       const [bytes, binary] = await once(c, 'message', { signal: AbortSignal.timeout(3000) });
-      expect(binary).toBe(true);
-      expect(JSON.parse(bytes.toString())).toMatchObject({ type: 'snapshot', record: { id: record.id, version } });
+      const frame = JSON.parse(bytes.toString());
+      if (!binary || frame.type !== 'snapshot' || frame.record.id !== record.id || frame.record.version !== version) {
+        throw new Error('Socket received an invalid snapshot at version ' + version);
+      }
     };
     const update = (expectedVersion: number) => ({
       expectedVersion,

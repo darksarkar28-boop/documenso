@@ -26,6 +26,7 @@ export function placementSockets(
   // tick. Every changed snapshot still goes through a fresh authorized GET.
   let checking = false;
   let lastAuth = Date.now();
+  let activeUntil = 0;
   const check = async () => {
     if (checking || !revisions || !peers.size) {
       return;
@@ -47,6 +48,7 @@ export function placementSockets(
       if (!changed.size) {
         return;
       }
+      activeUntil = Date.now() + 1000;
       const batch: UpdateBatch = new Map();
       await Promise.all([...peers.values()].filter((p) => changed.has(p.key)).map((p) => p.refresh(batch)));
     } catch {
@@ -59,9 +61,23 @@ export function placementSockets(
     }
   };
   if (revisions) {
-    const timer = setInterval(() => void check(), 16);
-    timer.unref();
-    server.once('close', () => clearInterval(timer));
+    let closed = false;
+    let timer: NodeJS.Timeout;
+    const tick = async () => {
+      const start = Date.now();
+      await check();
+      if (closed) {
+        return;
+      }
+      const interval = activeUntil > Date.now() ? 5 : 16;
+      timer = setTimeout(() => void tick(), Math.max(1, interval - (Date.now() - start)));
+      timer.unref();
+    };
+    void tick();
+    server.once('close', () => {
+      closed = true;
+      clearTimeout(timer);
+    });
   }
   server.on('connection', async (socket, request) => {
     const match = /^\/v1\/placements\/([A-Za-z0-9_-]{1,128})$/.exec(request.url ?? '');

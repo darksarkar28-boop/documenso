@@ -134,7 +134,7 @@ jobs:
 
       - name: Run Policy, Auth Guard, and Production Feature Tests (JSON Report)
         run: |
-          npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
+          npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
 
       - name: Verify placement delivery to 50 signed sessions
