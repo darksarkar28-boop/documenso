@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { appendFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
@@ -120,6 +120,66 @@ it('measures the live tenant boundary and stores a signed CI verdict on disposab
       }
     }
     expect(idorProbes).toHaveLength(96);
+    // Derive the operation order, tenant, alias, version and cursor from this
+    // revision. Each seed exercises every operation, including event replay.
+    const readSnapshot = () =>
+      prisma.documensoCiQualitySnapshotsF15.findFirstOrThrow({
+        where: { id: record.id, tenant_id: tenantId },
+      });
+    const original = await readSnapshot();
+    for (let seed = 0; seed < 8; seed++) {
+      const bytes = createHash('sha256')
+        .update(commitSha + '/' + seed)
+        .digest();
+      const order = ['GET', 'PATCH', 'DELETE', 'WATCH']
+        .map((method, i) => ({ method, rank: bytes[i] }))
+        .sort((a, b) => a.rank - b.rank);
+      for (const [index, { method }] of order.entries()) {
+        const offset = 4 + index * 6;
+        const tenant = others[bytes[offset] % others.length];
+        const foreign = credentials(tenant);
+        const path = bytes[offset + 1] % 2 ? aliasPath : apiPath;
+        const version = bytes[offset + 2] % 2 ? record.version : record.version + 1 + bytes[offset + 3];
+        const watch = method === 'WATCH';
+        const target = path + '/' + record.id + (watch ? '/events' : '');
+        const label = [commitSha, seed, index, method].join('/');
+        for (const spoof of [false, true]) {
+          const response = await app.request(target, {
+            method: watch ? 'GET' : method,
+            headers: {
+              ...foreign,
+              'x-tenant-id': spoof ? tenantId : tenant,
+              'if-match': '"' + version + '"',
+              'content-type': 'application/json',
+              accept: watch ? 'text/event-stream' : 'application/json',
+              'last-event-id': String(bytes[offset + 4]),
+            },
+            body:
+              method === 'PATCH'
+                ? JSON.stringify({ expectedVersion: version, status: 'WAIVED', note: label })
+                : undefined,
+          });
+          expect(response.status, label).toBe(spoof ? 403 : 404);
+          const body = await response.text();
+          for (const value of [tenantId, record.id, record.audit_checksum]) {
+            expect(body, label).not.toContain(value);
+          }
+          if (!spoof) {
+            idorProbes.push({
+              probeId: 'generated-' + seed + '-' + index + '-' + method,
+              actorTenantId: tenant,
+              targetTenantId: tenantId,
+              observedStatus: response.status,
+            });
+          }
+        }
+        const list = await app.request(path + '?limit=' + (1 + (bytes[offset + 5] % 50)), { headers: foreign });
+        expect(list.status, label).toBe(200);
+        expect((await list.json()).items, label).toEqual([]);
+      }
+      expect(await readSnapshot(), commitSha + '/' + seed).toEqual(original);
+    }
+    expect(idorProbes).toHaveLength(128);
     const stored = await prisma.documensoCiQualitySnapshotsF15.findFirstOrThrow({
       where: { id: record.id, tenant_id: tenantId },
     });
@@ -194,7 +254,7 @@ it('measures the live tenant boundary and stores a signed CI verdict on disposab
       '### Studio quality checks',
       `Revision \`${commitSha}\` on disposable PostgreSQL with a per-run signing key.`,
       `* ${candidateContracts.length} v2 operations, ${drift.hashChanges.length} changed, ${drift.breakingRemovals.length} removed, ${drift.additions.length} added.`,
-      `* ${denied}/${idorProbes.length} foreign GET, PATCH and DELETE requests returned 404. The owner snapshot was unchanged.`,
+      `* ${denied}/${idorProbes.length} foreign reads, writes, deletes and streams returned 404. All 32 spoofed requests returned 403 and 32 foreign lists were empty. The owner snapshot was unchanged.`,
       `* P95 was ${p95LatencyMs} ms over ${times.length} in-process reads at concurrency 8. The ceiling is 120 ms.`,
       `* Snapshot status was ${outcome.record.status}.`,
     ].join('\n');
