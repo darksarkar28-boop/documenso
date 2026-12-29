@@ -157,17 +157,33 @@ export async function queryPlans(input: unknown, { principal, secret, policy }: 
   }
   const rows = await prisma.$transaction(async (tx) => {
     // A single index scan with no parallel workers and small spillable work areas.
-    await tx.$executeRaw`SET LOCAL work_mem='16MB'`;
+    await tx.$executeRaw`SET LOCAL work_mem='8MB'`;
+    await tx.$executeRaw`SET LOCAL hash_mem_multiplier=1`;
+    await tx.$executeRaw`SET LOCAL jit=off`;
     await tx.$executeRaw`SET LOCAL max_parallel_workers_per_gather=0`;
     await tx.$executeRaw`SET LOCAL statement_timeout='3s'`;
     return tx.$queryRaw<Row[]>`
-   SELECT id,status,version,payload_json->'evaluatedFields' AS fields,payload_json->'reciprocalRankScores' AS ranks
+   SELECT id,status,version,
+     CASE WHEN octet_length((payload_json->'evaluatedFields')::text) <= 65536
+       THEN payload_json->'evaluatedFields' END AS fields,
+     CASE WHEN octet_length((payload_json->'reciprocalRankScores')::text) <= 65536
+       THEN payload_json->'reciprocalRankScores' END AS ranks
    FROM documenso_core_f06_state_f06
    WHERE tenant_id=${principal.tenantId} AND deleted_at IS NULL
    AND payload_json->>'documentId'=${documentId} AND payload_json->>'templateId'=${templateId}
    AND id>${last} ${status ? Prisma.sql`AND status=${status}` : Prisma.empty}
    ORDER BY id ASC LIMIT ${limit + 1}`;
   });
+  // Cap the data crossing the database boundary before building Maps or Arrow
+  // frames. Never return a partial page for a corrupt or oversized projection.
+  if (
+    rows.some(
+      (row) =>
+        !Array.isArray(row.fields) || row.fields.length > 64 || !Array.isArray(row.ranks) || row.ranks.length > 64,
+    )
+  ) {
+    throw new QueryError(503);
+  }
   const items = rows.slice(0, limit).map(({ id, status, version, fields, ranks }) => {
     const scores = new Map(ranks.map((x) => [x.fieldKey, x.rrfScore]));
     return {

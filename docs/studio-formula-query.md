@@ -8,4 +8,10 @@ Start the loopback TLS service with `node --import tsx scripts/serve-formula-fli
 
 For additional R22 filtering set DOCUMENSO_F06_POLICY_URL to a trusted HTTPS endpoint and DOCUMENSO_F06_POLICY_TOKEN to a dedicated bearer secret. The server posts tenantId, actorId, ids (document then template) and read permission. Echo these identifiers with bitmap 0–3. Both bits are required in addition to local ownership. Return application/json within 300 ms and 16 KiB, including streamed data. Errors deny access. Omit both settings for local envelope authorization.
 
-PostgreSQL plans against partial pair and status indexes. Apply migrations and ANALYZE after bulk ingestion. Work memory is 16 MiB per operator, parallel workers are disabled, sorts can spill and page size is capped. Measure the 10M-row SLA on the target hardware separately.
+PostgreSQL plans against partial pair and status indexes. Apply migrations and ANALYZE after bulk ingestion. Work memory is 8 MiB per operator. Parallel workers and JIT are disabled for the scan. At most 51 records including the cursor lookahead are returned to the service. Each projected field and rank array must be at most 64 KiB and 64 entries. The service rejects an invalid page as unavailable before ranking or Arrow encoding.
+
+## Scale and spill verification
+
+On migrated disposable PostgreSQL with at least 4 GiB free, run `node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-formula-scale.ts --disposable`. A single connection creates temporary data and both partial indexes. Of ten million searchable records, ten thousand belong to the test tenant and contain 64 evaluated fields each. Other rows carry the indexed selectors. The fixture calls the production service including live owner checks, a local two-bit policy decision, status filtering, cursor validation and ranking for 64 pages of 50. It checks P95 below 120 ms, process peak RSS below 512 MiB, rejection of an oversized projection, and a separate external sort that must spill to disk. Disconnecting removes the temporary table.
+
+The process high-water mark excludes PostgreSQL memory. These checks do not impose a 512 MiB operating-system limit on a shared database or measure network latency. Use separate deployment resource accounting for those budgets.

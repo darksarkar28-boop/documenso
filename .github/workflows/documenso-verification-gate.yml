@@ -142,6 +142,9 @@ jobs:
           npm run translate:compile
           node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-formula-pdf.test.ts
 
+      - name: Check indexed formula queries on ten million rows and verify disk spill
+        run: node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-formula-scale.ts --disposable
+
       - name: Validate mounted Studio features on disposable PostgreSQL
         env:
           CI: 'true'
