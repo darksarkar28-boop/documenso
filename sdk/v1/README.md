@@ -1,6 +1,6 @@
-# SDK grant discovery v1.0.0
+# SDK grant discovery and management v1.0.0
 
-The OpenAPI file describes one read operation. The protobuf service exposes the same operation over TLS. Both transports use the same enabled tenants, credentials, version, revocation state and PostgreSQL rate limiter. Package publication is still pending.
+The frozen OpenAPI file describes discovery. The composed HTTP schema and the TLS protobuf service each provide seven operations. Both transports use the same enabled tenants, credentials, version, revocation state and PostgreSQL rate limiter. Package publication is still pending.
 
 1. Generate the clients in a fresh directory with Docker, protoc, Go, Python 3 and the repository dependencies installed. Run from the repository root.
 
@@ -15,8 +15,23 @@ The OpenAPI file describes one read operation. The protobuf service exposes the 
 
 Run `node sdk/v1/build-openapi.mjs /tmp/management.json` with a fresh output path to compose the frozen discovery operation with Studio list, issue, fetch, rotate/update, revoke/delete and SSE operations. Use Studio bearer auth for management and the grant secret only for discovery. Use a streaming HTTP client for incremental event consumption. CI verifies all seven operation names for each language, typechecks TypeScript, compiles Python, parses Go and emits the protobuf descriptor. Generated sources are temporary download artifacts. Test each client against a deployed service before publishing. Never reuse the frozen version for a breaking contract change.
 
-## Run TLS discovery
+## Run the TLS service
 
 From the repository root with the normal server database and signing settings, enable R33-F16 only for the intended tenants. Start `node --import tsx scripts/serve-grant-grpc.ts /run/secrets/key.pem /run/secrets/chain.pem 50051`. The process listens on loopback only. Use a trusted certificate for the server name and place any external exposure behind a managed gRPC ingress. Restart after certificate rotation.
 
 Call `documenso.sdk.v1.Contracts/GetGrantContract` with a grant ID, one `authorization` bearer token and one `x-tenant-id` metadata entry. Unavailable or revoked grants return `UNAUTHENTICATED`. A shared exhausted minute budget returns `RESOURCE_EXHAUSTED`. Honor a 60-second backoff. Other service failures return `UNAVAILABLE`. The integration test creates a disposable TLS certificate, exercises both transports against PostgreSQL and removes the test key.
+
+## Manage grants over gRPC
+
+Send exactly one Studio bearer credential in `authorization` and one matching `x-tenant-id` metadata entry. SDK keys authorize discovery only. The server shares the live HTTP tenant policy and feature gate. The RPC request limit is 8 KiB.
+
+| Method | Input and behavior |
+| --- | --- |
+| ListGrants | Optional positive limit. Results contain the current tenant's grants. |
+| CreateGrant | Provide a unique 8–256 character visible ASCII idempotency key, grant name, SDK language and the single scope `contract:read`. Store the returned key immediately. Repeating the request never returns the secret again. |
+| GetGrant | Supply the grant ID. The response includes the audit verdict. |
+| UpdateGrant | Supply ID, expected version and status. A successful rotation returns one replacement key and retires the original. |
+| DeleteGrant | Supply ID and expected version. A successful deletion preserves usage data. |
+| WatchGrant | Supply ID and the last received version, or zero for all history. Resume after the last received version when the bounded stream ends. Cancellation closes the subscription. |
+
+A stale version or conflicting replay returns `ABORTED`. Missing versions return `FAILED_PRECONDITION`. A foreign ID within a valid tenant returns `NOT_FOUND`. The TLS integration suite exercises issue, replay, reads, listing, rotation, denial, stream resumption, quota, deletion and ledger preservation on disposable PostgreSQL.

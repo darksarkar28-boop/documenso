@@ -37,6 +37,7 @@ export async function discoveryClient(env: Record<string, string | undefined>) {
       'grpc.ssl_target_name_override': 'localhost',
     });
     return {
+      client,
       get(id: string, tenant: string, keys: string[]) {
         const metadata = new Metadata();
         metadata.set('x-tenant-id', tenant);

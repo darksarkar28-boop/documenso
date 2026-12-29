@@ -2,7 +2,6 @@ import { fileURLToPath } from 'node:url';
 import {
   type handleUnaryCall,
   loadPackageDefinition,
-  type Metadata,
   Server,
   ServerCredentials,
   type ServiceClientConstructor,
@@ -12,6 +11,8 @@ import { loadSync } from '@grpc/proto-loader';
 import { createLiveF16Route } from '../../apps/remix/server/api/prod-batch-4/f16-mount';
 import { F16_DEDICATED_BASE_PATH } from '../../apps/remix/server/api/prod-batch-4/f16-sdk-api-grants';
 
+import { grantManagement, header } from './f16_management';
+
 const definition = loadSync(fileURLToPath(new URL('../../sdk/v1/contract.proto', import.meta.url)));
 export const Contracts = (
   loadPackageDefinition(definition) as unknown as {
@@ -20,11 +21,6 @@ export const Contracts = (
 ).documenso.sdk.v1.Contracts;
 
 type Grant = { apiVersion: string; contractFingerprint: string; openApiSchemaSha256: string };
-function header(metadata: Metadata, name: string) {
-  const values = metadata.get(name);
-  return values.length === 1 && typeof values[0] === 'string' && !values[0].includes(',') ? values[0] : undefined;
-}
-
 // Only bind on loopback. The sidecar terminates TLS and shares the HTTP
 // handler's feature gates, grant validation and PostgreSQL quota bucket.
 export async function serveGrantDiscovery(
@@ -67,8 +63,8 @@ export async function serveGrantDiscovery(
     }
   };
   const credentials = ServerCredentials.createSsl(null, [{ private_key: privateKey, cert_chain: certificate }]);
-  const server = new Server({ 'grpc.max_receive_message_length': 1024, 'grpc.max_concurrent_streams': 64 });
-  server.addService(Contracts.service, { getGrantContract });
+  const server = new Server({ 'grpc.max_receive_message_length': 8192, 'grpc.max_concurrent_streams': 64 });
+  server.addService(Contracts.service, { getGrantContract, ...grantManagement(env) });
   const bound = await new Promise<number>((resolve, reject) => {
     server.bindAsync(`127.0.0.1:${port}`, credentials, (error, actual) => {
       if (error) {

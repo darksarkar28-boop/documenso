@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // Preserve the digest of the frozen discovery contract used by previously issued keys.
 export function buildGrantApi() {
-  const spec = JSON.parse(readFileSync(new URL('./openapi.json', import.meta.url), 'utf8'));
+  const bytes = readFileSync(new URL('./openapi.json', import.meta.url));
+  const spec = JSON.parse(bytes.toString('utf8'));
   const base = '/api/v2/documenso/sdk-api-grants';
   const id = base + '/{id}';
   const text = { type: 'string' };
@@ -61,7 +63,7 @@ export function buildGrantApi() {
         scopes,
         rateLimitPerMin: { ...integer, minimum: 10, maximum: 10000, default: 600 },
         expiresInDays: { ...integer, maximum: 365, default: 90 },
-        openApiSchemaSha256: { ...text, pattern: '^[a-f0-9]{64}$' },
+        openApiSchemaSha256: { ...text, enum: [createHash('sha256').update(bytes).digest('hex')] },
       },
       ['grantName', 'sdkLanguage', 'scopes'],
     ),
@@ -69,7 +71,7 @@ export function buildGrantApi() {
       'expectedVersion',
       'status',
     ]),
-    GrantError: object({ error: text, message: text }, ['error']),
+    GrantError: object({ error: text, code: text, message: text }),
   });
   const header = (name, schema = text) => ({ name, in: 'header', required: true, schema });
   const json = (schema) => ({ 'application/json': { schema } });
@@ -111,7 +113,20 @@ export function buildGrantApi() {
     patch: operation('updateGrant', 'GrantResult', { item: true, body: 'GrantUpdate', params }),
     delete: operation('deleteGrant', 'GrantDeletion', { item: true, params }),
   };
-  spec.paths[id + '/events'] = { get: operation('watchGrant', null, { item: true, stream: true }) };
+  spec.paths[id + '/events'] = {
+    get: operation('watchGrant', null, {
+      item: true,
+      stream: true,
+      params: [
+        {
+          name: 'Last-Event-ID',
+          in: 'header',
+          required: false,
+          schema: { type: 'string', pattern: '^(0|[1-9][0-9]{0,15})$' },
+        },
+      ],
+    }),
+  };
   return spec;
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

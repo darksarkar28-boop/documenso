@@ -7,6 +7,13 @@ option java_package = "com.documenso.sdk.v1";
 
 // Transport metadata carries authorization and x-tenant-id.
 service Contracts {
+  // Management requires a Studio credential. Only discovery accepts an SDK key.
+  rpc ListGrants (GrantListRequest) returns (GrantList);
+  rpc CreateGrant (GrantCreateRequest) returns (GrantResult);
+  rpc GetGrant (GrantContractRequest) returns (GrantResult);
+  rpc UpdateGrant (GrantUpdateRequest) returns (GrantResult);
+  rpc DeleteGrant (GrantDeleteRequest) returns (GrantDeletion);
+  rpc WatchGrant (GrantWatchRequest) returns (stream GrantTransition);
   rpc GetGrantContract (GrantContractRequest) returns (GrantContract);
 }
 message GrantContractRequest {
@@ -16,4 +23,69 @@ message GrantContract {
   string api_version = 1;
   string contract_fingerprint = 2;
   string open_api_schema_sha256 = 3;
+}
+
+message GrantListRequest {
+  optional uint32 limit = 1;
+}
+message GrantCreateRequest {
+  string idempotency_key = 1;
+  string grant_name = 2;
+  string sdk_language = 3;
+  repeated string scopes = 4;
+  optional string api_version = 5;
+  optional uint32 rate_limit_per_min = 6;
+  optional uint32 expires_in_days = 7;
+  optional string open_api_schema_sha256 = 8;
+}
+message GrantUpdateRequest {
+  string id = 1;
+  uint32 expected_version = 2;
+  string status = 3;
+  optional string note = 4;
+  repeated string scopes = 5;
+}
+message GrantDeleteRequest {
+  string id = 1;
+  uint32 expected_version = 2;
+}
+message GrantWatchRequest {
+  string id = 1;
+  uint32 after_version = 2;
+}
+message GrantRecord {
+  string id = 1;
+  string tenant_id = 2;
+  string status = 3;
+  uint32 version = 4;
+  string grant_name = 5;
+  string sdk_language = 6;
+  repeated string scopes = 7;
+  uint32 rate_limit_per_min = 8;
+  string expires_at = 9;
+  string api_version = 10;
+  string contract_fingerprint = 11;
+  string open_api_schema_sha256 = 12;
+  string audit_checksum = 13;
+  optional string note = 14;
+}
+message GrantList {
+  repeated GrantRecord items = 1;
+}
+message GrantResult {
+  GrantRecord record = 1;
+  optional bool replayed = 2;
+  optional bool audit_valid = 3;
+  // Only initial issuance or successful rotation returns a secret.
+  optional string issued_key = 4;
+}
+message GrantDeletion {
+  bool deleted = 1;
+  bool ledger_preserved = 2;
+}
+message GrantTransition {
+  string id = 1;
+  uint32 version = 2;
+  string status = 3;
+  string audit_checksum = 4;
 }
