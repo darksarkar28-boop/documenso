@@ -72,8 +72,16 @@ it('fails closed on mismatched policy context', async () => {
       b += part;
     }
     const { actorId, tenantId, ids } = JSON.parse(b);
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ actorId, tenantId: tenantId === 'a' ? 'a' : 'foreign', ids, bitmap: 1 }));
+    if (tenantId === 'stalled') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{');
+      return;
+    }
+    res.setHeader('Content-Type', tenantId === 'wrong-type' ? 'text/plain' : 'application/json');
+    if (tenantId === 'oversize') {
+      res.write(' '.repeat(16385));
+    }
+    res.end(JSON.stringify({ actorId, tenantId: tenantId === 'b' ? 'foreign' : tenantId, ids, bitmap: 1 }));
   });
   service.listen(0, '127.0.0.1');
   await once(service, 'listening');
@@ -89,7 +97,14 @@ it('fails closed on mismatched policy context', async () => {
     const principal = { tenantId: 'a', actorId: '2' } as ProdPrincipal;
     expect(await provider?.bitmap(principal, ['d', 't'])).toBe(1);
     await expect(provider?.bitmap({ ...principal, tenantId: 'b' }, ['d', 't'])).rejects.toThrow();
+    for (const tenantId of ['oversize', 'wrong-type']) {
+      await expect(provider?.bitmap({ ...principal, tenantId }, ['d', 't'])).rejects.toThrow();
+    }
+    const started = performance.now();
+    await expect(provider?.bitmap({ ...principal, tenantId: 'stalled' }, ['d', 't'])).rejects.toThrow();
+    expect(performance.now() - started).toBeLessThan(500);
   } finally {
+    service.closeAllConnections();
     service.close();
   }
 });

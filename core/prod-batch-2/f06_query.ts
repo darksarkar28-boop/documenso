@@ -32,6 +32,41 @@ type Context = { principal: ProdPrincipal; secret: string; policy?: QueryPolicy 
 export interface QueryPolicy {
   bitmap(principal: ProdPrincipal, ids: string[]): Promise<number>;
 }
+// A read decision contains only the request identifiers and a two-bit bitmap.
+// Bound the decoded bytes as well as the wall time, including streamed replies.
+const policyReplyLimit = 16 * 1024;
+const readDecision = async (res: Response): Promise<unknown> => {
+  if (
+    !res.ok ||
+    !res.body ||
+    res.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+    Number(res.headers.get('content-length')) > policyReplyLimit
+  ) {
+    await res.body?.cancel();
+    throw new Error('Invalid policy response');
+  }
+  const reader = res.body.getReader();
+  const bytes = new Uint8Array(policyReplyLimit);
+  let length = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) {
+        break;
+      }
+      if (length + chunk.value.length > policyReplyLimit) {
+        throw new Error('Policy response exceeds size limit');
+      }
+      bytes.set(chunk.value, length);
+      length += chunk.value.length;
+    }
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)));
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+};
+
 export const queryPolicy = (env: Record<string, string | undefined>): QueryPolicy | undefined => {
   const endpoint = env.DOCUMENSO_F06_POLICY_URL;
   const key = env.DOCUMENSO_F06_POLICY_TOKEN;
@@ -58,11 +93,8 @@ export const queryPolicy = (env: Record<string, string | undefined>): QueryPolic
         redirect: 'error',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
         body: JSON.stringify({ tenantId, actorId, ids, permission: 'read' }),
-        signal: AbortSignal.timeout(1000),
+        signal: AbortSignal.timeout(300),
       });
-      if (!res.ok) {
-        throw Error('Policy check failed');
-      }
       const reply = z
         .object({
           tenantId: z.literal(tenantId),
@@ -71,7 +103,7 @@ export const queryPolicy = (env: Record<string, string | undefined>): QueryPolic
           bitmap: z.number().int().min(0).max(3),
         })
         .strict()
-        .parse(await res.json());
+        .parse(await readDecision(res));
       return reply.bitmap;
     },
   };
