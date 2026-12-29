@@ -108,6 +108,13 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
+      - name: Setup Java for generated SDK contract validation
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
       - name: Install frozen dependencies
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
