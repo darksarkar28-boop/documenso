@@ -1,6 +1,8 @@
+import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { appendFileSync } from 'node:fs';
+import { Agent, get as httpGet } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { env as processEnvironment } from 'node:process';
 import { prisma } from '@documenso/prisma';
@@ -60,6 +62,7 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
   const poolB = primaryHeaders(database.toString());
   const first = new BenchmarkCache(redis, encryptionKey, undefined, poolA);
   const second = new BenchmarkCache(redis, encryptionKey, undefined, poolB);
+  const agent = new Agent({ keepAlive: true, maxSockets: 4 });
   const listeners: ReturnType<typeof serve>[] = [];
   const keys = new Set<string>();
   const mounted = (cache?: BenchmarkCache) => {
@@ -204,26 +207,62 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
     };
     const plain = [await startHost(), await startHost()];
     const hosts = [await startHost(first), await startHost(second)];
-    const get = async (origin: string, recordId: string, version: number, route: string) => {
-      const start = performance.now();
-      const response = await fetch(`${origin}${route}/${recordId}`, { headers });
-      const result = await response.json();
-      const ms = performance.now() - start;
-      expect(response.status).toBe(200);
-      expect(response.headers.get('cache-control')).toContain('no-store');
-      expect(result).toMatchObject({ auditValid: true, record: { id: recordId, tenant_id: tenant, version } });
-      return ms;
-    };
+    // Consume the entire HTTP response on persistent sockets. Run assertions
+    // after the whole batch, so matcher work cannot delay other requests.
+    const measure = (origin: string, recordId: string, version: number, route: string) =>
+      new Promise<{ ms: number; verify: () => void }>((resolve, reject) => {
+        const start = performance.now();
+        const req = httpGet(`${origin}${route}/${recordId}`, { headers, agent }, (response) => {
+          let body = '';
+          response.setEncoding('utf8');
+          response.on('data', (text: string) => {
+            body += text;
+          });
+          response.on('error', reject);
+          response.on('end', () => {
+            const ms = performance.now() - start;
+            resolve({
+              ms,
+              verify() {
+                assert.equal(response.statusCode, 200);
+                assert(response.headers['cache-control']?.includes('no-store'));
+                const result = JSON.parse(body);
+                assert.equal(result.auditValid, true);
+                assert.equal(result.record.id, recordId);
+                assert.equal(result.record.tenant_id, tenant);
+                assert.equal(result.record.version, version);
+              },
+            });
+          });
+        });
+        req.setTimeout(5000, () => req.destroy(new Error('HTTP read timeout')));
+        req.on('error', reject);
+      });
+    // Establish the persistent connections on the previously read record.
+    // All new records (including every cold miss) enter the measured series.
+    for (let i = 0; i < 8; i++) {
+      const probes = await Promise.all(
+        [plain, hosts].flatMap((origins) => Array.from({ length: 8 }, (_, j) => measure(origins[j % 2], id, 1, alias))),
+      );
+      for (const probe of probes) {
+        probe.verify();
+      }
+    }
     const benchmark = async (records: string[], version: number) => {
-      const batch = (origins: string[], offset: number) =>
-        Promise.all(
+      const batch = async (origins: string[], offset: number) => {
+        const result = await Promise.all(
           Array.from({ length: 8 }, (_, i) =>
-            get(origins[i % 2], records[(Math.floor(i / 2) + offset) % 4], version, offset % 2 ? path : alias),
+            measure(origins[i % 2], records[(Math.floor(i / 2) + offset) % 4], version, offset % 2 ? path : alias),
           ),
         );
+        for (const item of result) {
+          item.verify();
+        }
+        return result.map((item) => item.ms);
+      };
       const directHttp: number[] = [],
         cachedHttp: number[] = [];
-      for (let i = 0; i < 32; i++) {
+      for (let i = 0; i < 128; i++) {
         if (i % 2 === 0) {
           directHttp.push(...(await batch(plain, i)));
         }
@@ -232,18 +271,25 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
           directHttp.push(...(await batch(plain, i)));
         }
       }
+      const distribution = (sample: number[]) => {
+        const copy = [...sample].sort((a, b) => a - b);
+        return [0.5, 0.75, 0.9, 0.95, 0.99].map((q) => copy[Math.ceil(copy.length * q) - 1].toFixed(2)).join(' ');
+      };
+      const quantiles =
+        'Baseline and cache P50 P75 P90 P95 P99 in ms: ' + distribution(directHttp) + ' vs ' + distribution(cachedHttp);
+      console.log(quantiles);
       const httpBaseline = p95(directHttp);
       const httpCached = p95(cachedHttp);
       const reduction = 100 * (1 - httpCached / httpBaseline);
-      const report = `Loopback HTTP P95 (audit depth ${version}) across two app instances and four records (256 requests per mode at concurrency 8, including first reads) was ${httpBaseline.toFixed(2)} ms with coalescing alone and ${httpCached.toFixed(2)} ms with the versioned cache. Reduction was ${reduction.toFixed(1)}%. The 40% target was ${reduction >= 40 ? 'met' : 'missed'} on this fixture. Deployment latency needs separate measurement.\n`;
+      const report = `Loopback HTTP P95 (audit depth ${version}) across two app instances and four records (1,024 requests per mode at concurrency 8, including first reads) was ${httpBaseline.toFixed(2)} ms with coalescing alone and ${httpCached.toFixed(2)} ms with the versioned cache. Reduction was ${reduction.toFixed(1)}%. The 40% target was ${reduction >= 40 ? 'met' : 'missed'} on this fixture. Deployment latency needs separate measurement.\n`;
       console.log(report);
       if (processEnvironment.GITHUB_STEP_SUMMARY) {
-        appendFileSync(processEnvironment.GITHUB_STEP_SUMMARY, report);
+        appendFileSync(processEnvironment.GITHUB_STEP_SUMMARY, report + quantiles + '\n');
       }
 
       return reduction;
     };
-    await benchmark(extraIds, 1);
+    const freshReduction = await benchmark(extraIds, 1);
     // Keep the original small fixture. Both arms also serve identical
     // records with a realistic history, including initial cache misses.
     const historyIds: string[] = [];
@@ -279,18 +325,29 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
     }
     expect(historyIds).toHaveLength(4);
     const historyReduction = await benchmark(historyIds, 64);
+    expect(freshReduction).toBeGreaterThanOrEqual(40);
     expect(historyReduction).toBeGreaterThanOrEqual(40);
+    // An out-of-band change can leave the application version untouched.
+    // The primary tuple revision must still invalidate local header reuse.
+    const revised = await prisma.documensoPerfBenchmarkRunsF21.update({
+      where: { id },
+      data: { updated_at: new Date(Date.now() + 1000) },
+    });
+    const refreshed = await second.read(tenant, id, load);
+    expect(refreshed?.updated_at.getTime()).toBe(revised.updated_at.getTime());
+    expect(refreshed?.version).toBe(1);
+    expect(await poolB.read(other, [id])).toEqual([]);
     const patch = async (expectedVersion: number, status: string) =>
       app.request(url, { method: 'PATCH', headers, body: JSON.stringify({ expectedVersion, status }) });
     expect((await patch(1, 'WARMING')).status).toBe(200);
     expect(await redis.get(redisKey)).toBeNull();
     expect(await second.read(tenant, id, load)).toMatchObject({ version: 2, status: 'WARMING' });
-    await get(hosts[1], id, 2, path);
+    (await measure(hosts[1], id, 2, path)).verify();
     expect((await patch(2, 'PURGED')).status).toBe(200);
     expect(await redis.get(redisKey)).toBeNull();
     expect(await second.read(tenant, id, load)).toMatchObject({ version: 3, status: 'PURGED' });
     expect(await redis.get(redisKey)).toBeNull();
-    await get(hosts[0], id, 3, alias);
+    (await measure(hosts[0], id, 3, alias)).verify();
     expect((await patch(3, 'WARMING')).status).toBe(200);
     expect(await second.read(tenant, id, load)).toMatchObject({ version: 4 });
     await redis.del(redisKey, ...keys);
@@ -301,6 +358,7 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
     ).toBe(200);
     expect(await second.read(tenant, id, load)).toBeNull();
   } finally {
+    agent.destroy();
     await Promise.all([poolA.close(), poolB.close()]);
     for (const listener of listeners) {
       listener.close();
