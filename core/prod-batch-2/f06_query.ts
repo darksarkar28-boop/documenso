@@ -88,23 +88,39 @@ export const queryPolicy = (env: Record<string, string | undefined>): QueryPolic
   }
   return {
     async bitmap({ tenantId, actorId }, ids) {
-      const res = await fetch(url, {
-        method: 'POST',
-        redirect: 'error',
-        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-        body: JSON.stringify({ tenantId, actorId, ids, permission: 'read' }),
-        signal: AbortSignal.timeout(300),
-      });
-      const reply = z
-        .object({
-          tenantId: z.literal(tenantId),
-          actorId: z.literal(actorId),
-          ids: z.tuple([z.literal(ids[0]), z.literal(ids[1])]),
-          bitmap: z.number().int().min(0).max(3),
-        })
-        .strict()
-        .parse(await readDecision(res));
-      return reply.bitmap;
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const request = (async () => {
+          const res = await fetch(url, {
+            method: 'POST',
+            redirect: 'error',
+            headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+            body: JSON.stringify({ tenantId, actorId, ids, permission: 'read' }),
+            signal: controller.signal,
+          });
+          const reply = z
+            .object({
+              tenantId: z.literal(tenantId),
+              actorId: z.literal(actorId),
+              ids: z.tuple([z.literal(ids[0]), z.literal(ids[1])]),
+              bitmap: z.number().int().min(0).max(3),
+            })
+            .strict()
+            .parse(await readDecision(res));
+          return reply.bitmap;
+        })();
+        const deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error('R22 policy deadline exceeded'));
+          }, 400);
+        });
+        return await Promise.race([request, deadline]);
+      } finally {
+        if (timer) clearTimeout(timer);
+        controller.abort();
+      }
     },
   };
 };
