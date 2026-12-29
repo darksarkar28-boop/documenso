@@ -42,6 +42,10 @@ it('restricts hybrid suggestions to authenticated, correlated, bounded token ind
     }
     const item = { fieldType: 'SIGNATURE', index: mode === 'unknown' ? 1 : 0, confidence: mode === 'range' ? 2 : 0.97 };
     res.writeHead(mode === 'error' ? 503 : 200, { 'content-type': 'application/json' });
+    if (mode === 'stalled') {
+      res.write('{');
+      return;
+    }
     res.end(
       mode === 'large'
         ? ' '.repeat(65537)
@@ -77,7 +81,12 @@ it('restricts hybrid suggestions to authenticated, correlated, bounded token ind
     for (mode of ['unknown', 'duplicate', 'range', 'error', 'large', 'cross']) {
       await expect(client.suggest(input)).rejects.toThrow();
     }
+    mode = 'stalled';
+    const started = performance.now();
+    await expect(client.suggest(input)).rejects.toThrow();
+    expect(performance.now() - started).toBeLessThan(500);
   } finally {
+    server.closeAllConnections();
     server.close();
   }
 });

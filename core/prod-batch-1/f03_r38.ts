@@ -52,7 +52,7 @@ export function r38Provider(env: Record<string, string | undefined>): PlacementP
         method: 'POST',
         redirect: 'error',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key, 'idempotency-key': requestId },
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(300),
         body: JSON.stringify({ version: 1, requestId, tenantId, documentId, actorId, tokens }),
       });
       if (!res.ok || res.headers.get('content-type')?.split(';')[0] !== 'application/json' || !res.body) {
