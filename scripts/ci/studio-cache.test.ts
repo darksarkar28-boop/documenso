@@ -122,6 +122,17 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
     };
     expect(await second.read(tenant, id, load)).toMatchObject({ id, version: 1 });
     expect(fullReads).toBe(0);
+    const isolated = await second.read(tenant, id, load);
+    if (!isolated) {
+      throw new Error('Missing cache hit');
+    }
+    const created = isolated.created_at.getTime();
+    isolated.created_at.setTime(0);
+    Object.assign(isolated.payload_json as object, { ttlSeconds: 1 });
+    const again = await second.read(tenant, id, load);
+    expect(again?.created_at.getTime()).toBe(created);
+    expect(again?.payload_json).toMatchObject({ ttlSeconds: 60 });
+    expect(Object.isFrozen(again)).toBe(true);
     await redis.set(redisKey, 'corrupt', 'EX', 60);
     expect(await new BenchmarkCache(redis, encryptionKey).read(tenant, id, load)).toMatchObject({ id, version: 1 });
     expect(fullReads).toBe(1);
@@ -173,8 +184,9 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
     console.log(summary);
     // Two independent Hono apps share only PostgreSQL and Redis. Run an
     // equivalent pair without Redis to isolate HTTP and auth overhead.
-    const extraIds: string[] = [id];
-    for (let i = 1; i < 4; i++) {
+    const warmIds: string[] = [id];
+    const extraIds: string[] = [];
+    for (let i = 1; i < 8; i++) {
       const extra = await app.request(path, {
         method: 'POST',
         headers: { ...headers, 'idempotency-key': randomUUID() },
@@ -188,7 +200,7 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
       });
       expect(extra.status).toBe(201);
       const nextId = String((await extra.json()).record.id);
-      extraIds.push(nextId);
+      (i < 4 ? warmIds : extraIds).push(nextId);
       keys.add(benchmarkKey(tenant, nextId));
     }
     const startHost = async (cache?: BenchmarkCache) => {
@@ -238,11 +250,15 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
         req.setTimeout(5000, () => req.destroy(new Error('HTTP read timeout')));
         req.on('error', reject);
       });
-    // Establish the persistent connections on the previously read record.
-    // All new records (including every cold miss) enter the measured series.
-    for (let i = 0; i < 8; i++) {
+    // Warm both servers, SQL statements and sockets with independent IDs.
+    // No measured ID is read in this phase. Include all cold misses below.
+    for (let i = 0; i < 64; i++) {
       const probes = await Promise.all(
-        [plain, hosts].flatMap((origins) => Array.from({ length: 8 }, (_, j) => measure(origins[j % 2], id, 1, alias))),
+        [plain, hosts].flatMap((origins) =>
+          Array.from({ length: 8 }, (_, j) =>
+            measure(origins[j % 2], warmIds[(Math.floor(j / 2) + i) % 4], 1, i % 2 ? path : alias),
+          ),
+        ),
       );
       for (const probe of probes) {
         probe.verify();
@@ -262,7 +278,7 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
       };
       const directHttp: number[] = [],
         cachedHttp: number[] = [];
-      for (let i = 0; i < 128; i++) {
+      for (let i = 0; i < 512; i++) {
         if (i % 2 === 0) {
           directHttp.push(...(await batch(plain, i)));
         }
@@ -271,6 +287,8 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
           directHttp.push(...(await batch(plain, i)));
         }
       }
+      expect(directHttp).toHaveLength(4096);
+      expect(cachedHttp).toHaveLength(4096);
       const distribution = (sample: number[]) => {
         const copy = [...sample].sort((a, b) => a - b);
         return [0.5, 0.75, 0.9, 0.95, 0.99].map((q) => copy[Math.ceil(copy.length * q) - 1].toFixed(2)).join(' ');
@@ -281,7 +299,7 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
       const httpBaseline = p95(directHttp);
       const httpCached = p95(cachedHttp);
       const reduction = 100 * (1 - httpCached / httpBaseline);
-      const report = `Loopback HTTP P95 (audit depth ${version}) across two app instances and four records (1,024 requests per mode at concurrency 8, including first reads) was ${httpBaseline.toFixed(2)} ms with coalescing alone and ${httpCached.toFixed(2)} ms with the versioned cache. Reduction was ${reduction.toFixed(1)}%. The 40% target was ${reduction >= 40 ? 'met' : 'missed'} on this fixture. Deployment latency needs separate measurement.\n`;
+      const report = `Loopback HTTP P95 (audit depth ${version}) across two app instances and four records (4,096 requests per mode at concurrency 8, including first reads) was ${httpBaseline.toFixed(2)} ms with coalescing alone and ${httpCached.toFixed(2)} ms with the versioned cache. Reduction was ${reduction.toFixed(1)}%. The 40% target was ${reduction >= 40 ? 'met' : 'missed'} on this fixture. Deployment latency needs separate measurement.\n`;
       console.log(report);
       if (processEnvironment.GITHUB_STEP_SUMMARY) {
         appendFileSync(processEnvironment.GITHUB_STEP_SUMMARY, report + quantiles + '\n');
@@ -329,6 +347,10 @@ it('keeps cache reads tenant and version scoped across replicas, purges and Redi
     expect(historyReduction).toBeGreaterThanOrEqual(40);
     // An out-of-band change can leave the application version untouched.
     // The primary tuple revision must still invalidate local header reuse.
+    const reloads = fullReads;
+    await prisma.$executeRaw`UPDATE documenso_perf_benchmark_runs_f21 SET payload_json=payload_json WHERE id=${id} AND tenant_id=${tenant}`;
+    await second.read(tenant, id, load);
+    expect(fullReads).toBe(reloads + 1);
     const revised = await prisma.documensoPerfBenchmarkRunsF21.update({
       where: { id },
       data: { updated_at: new Date(Date.now() + 1000) },

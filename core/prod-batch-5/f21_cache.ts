@@ -18,6 +18,10 @@ const encrypted = z.object({
 });
 type Header = Omit<FeatureStateRow, 'payload_json'>;
 // Optional direct primary connection for narrow prepared version reads.
+// Keep the tuple revision private. A maintenance write may change the payload
+// without touching the application version or its timestamp.
+const tuples = new WeakMap<Header, string>();
+
 export function primaryHeaders(connection: string) {
   const url = new URL(connection);
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || url.search || url.hash) {
@@ -41,19 +45,30 @@ export function primaryHeaders(connection: string) {
         return [];
       }
       const now = Date.now();
-      const known = ids.map((id) => recent.get(id));
-      if (known.every((entry) => entry && entry.header.tenant_id === tenant && entry.until > now)) {
+      if (
+        ids.every((id) => {
+          const entry = recent.get(id);
+          return entry && entry.header.tenant_id === tenant && entry.until > now;
+        })
+      ) {
         const revisions = await sql<{ id: string; revision: string; version: number }[]>`
           SELECT id,xmin::text AS revision,version FROM documenso_perf_benchmark_runs_f21
           WHERE tenant_id=${tenant} AND deleted_at IS NULL AND id IN ${sql(ids)}`;
-        const byId = new Map(revisions.map((row) => [row.id, row]));
-        if (
-          known.every((entry) => {
-            const live = entry && byId.get(entry.header.id);
-            return entry && live && live.revision === entry.revision && live.version === entry.header.version;
-          })
-        ) {
-          return known.flatMap((entry) => (entry ? [entry.header] : []));
+        const hits: Header[] = [];
+        for (const row of revisions) {
+          const entry = recent.get(row.id);
+          if (
+            !entry ||
+            entry.header.tenant_id !== tenant ||
+            entry.revision !== row.revision ||
+            entry.header.version !== row.version
+          ) {
+            break;
+          }
+          hits.push(entry.header);
+        }
+        if (hits.length === ids.length) {
+          return hits;
         }
       }
       const rows = await sql<(Header & { revision: string })[]>`
@@ -68,6 +83,7 @@ export function primaryHeaders(connection: string) {
             recent.delete(oldest);
           }
         }
+        tuples.set(header, revision);
         recent.set(header.id, { revision, header, until: now + 60000 });
         return header;
       });
@@ -80,7 +96,7 @@ type HeaderRequest = {
   resolve: (value: Header | null) => void;
   reject: (error: unknown) => void;
 };
-type Entry = { digest: string; expires: number; data: string; serialized: string };
+type Entry = { digest: string; expires: number; row: FeatureStateRow };
 export const benchmarkKey = (tenant: string, id: string) => `studio:f21:v1:${sha256Hex(JSON.stringify([tenant, id]))}`;
 const identities = new WeakMap<Header, string>();
 const identity = (header: Header) => {
@@ -213,6 +229,29 @@ export class BenchmarkCache {
     this.local.set(key, entry);
   }
 
+  // Build one immutable view per verified entry. HTTP reads can return the
+  // checked bytes directly. Non-HTTP consumers get isolated dates and JSON.
+  private install(key: string, digest: string, expires: number, header: Header, payload: unknown, serialized: string) {
+    const data = JSON.stringify(payload);
+    const created = header.created_at.getTime();
+    const updated = header.updated_at.getTime();
+    const row = Object.freeze({
+      ...header,
+      get created_at() {
+        return new Date(created);
+      },
+      get updated_at() {
+        return new Date(updated);
+      },
+      get payload_json() {
+        return JSON.parse(data);
+      },
+    });
+    this.snapshots.set(row, serialized);
+    this.remember(key, { digest, expires, row });
+    return row;
+  }
+
   async invalidate(tenant: string, id: string) {
     const key = benchmarkKey(tenant, id);
     this.local.delete(JSON.stringify([tenant, id]));
@@ -231,21 +270,13 @@ export class BenchmarkCache {
       this.local.delete(localKey);
       return load();
     }
-    const digest = identity(head);
+    const logical = identity(head);
+    const revision = tuples.get(head);
+    const digest = revision ? revision + ':' + logical : logical;
     const cached = this.local.get(localKey);
     if (cached && cached.digest === digest && cached.expires > Date.now()) {
       this.remember(localKey, cached);
-      // Materialize a copy only for object consumers. HTTP can use the original verified bytes.
-      const row = {
-        ...head,
-        updated_at: new Date(head.updated_at),
-        created_at: new Date(head.created_at),
-        get payload_json() {
-          return JSON.parse(cached.data);
-        },
-      };
-      this.snapshots.set(row, cached.serialized);
-      return row;
+      return cached.row;
     }
     this.local.delete(localKey);
     const key = benchmarkKey(tenant, id);
@@ -262,15 +293,7 @@ export class BenchmarkCache {
             payload_json: decoded.payload,
           };
           if (progressHistory(row)) {
-            const serialized = JSON.stringify(row);
-            this.snapshots.set(row, serialized);
-            this.remember(localKey, {
-              digest,
-              expires: decoded.expires,
-              data: JSON.stringify(decoded.payload),
-              serialized,
-            });
-            return row;
+            return this.install(localKey, digest, decoded.expires, head, decoded.payload, JSON.stringify(row));
           }
         }
       } catch {
@@ -278,7 +301,7 @@ export class BenchmarkCache {
       }
     }
     const row = await load();
-    if (!row || row.status === 'PURGED' || identity(row) !== digest || !progressHistory(row)) {
+    if (!row || row.status === 'PURGED' || identity(row) !== logical || !progressHistory(row)) {
       return row;
     }
     const config = z.object({ ttlSeconds: z.number().int().min(5).max(86400) }).safeParse(row.payload_json);
@@ -290,10 +313,9 @@ export class BenchmarkCache {
     const encoded = JSON.stringify({ digest, expires, payload: row.payload_json });
     if (Buffer.byteLength(encoded) <= 65536) {
       const value = JSON.stringify(encryptAes256Gcm(encoded, this.secret));
-      const serialized = JSON.stringify(row);
-      this.snapshots.set(row, serialized);
-      this.remember(localKey, { digest, expires, data: JSON.stringify(row.payload_json), serialized });
+      const view = this.install(localKey, digest, expires, head, row.payload_json, JSON.stringify(row));
       await this.redis.set(key, value, 'EX', ttl).catch(() => undefined);
+      return view;
     }
     return row;
   }
