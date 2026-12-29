@@ -137,6 +137,9 @@ jobs:
           npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
 
+      - name: Verify fail-closed document writes with the real update service
+        run: node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-rebac-writes.test.ts
+
       - name: Verify permission checks with disposable SpiceDB and PostgreSQL
         env:
           CI: 'true'

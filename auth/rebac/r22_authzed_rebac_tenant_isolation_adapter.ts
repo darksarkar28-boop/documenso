@@ -1,0 +1,138 @@
+import { z } from 'zod';
+import { computePayloadHash } from '../../core/prod-batch-1/shared_primitives';
+import { isFeatureEnabled } from '../../core/prod-foundation/feature-access';
+
+export type SpiceEnvironment = Record<string, string | undefined>;
+const answer = z.object({
+  permissionship: z.enum([
+    'PERMISSIONSHIP_HAS_PERMISSION',
+    'PERMISSIONSHIP_NO_PERMISSION',
+    'PERMISSIONSHIP_CONDITIONAL_PERMISSION',
+  ]),
+  checkedAt: z.object({ token: z.string().trim().min(1).max(4096) }),
+});
+
+// Namespacing both ends prevents equal resource IDs in different tenants from sharing a tuple.
+export const spiceObject = (tenantId: string, objectType: string, id: string) => ({
+  objectType,
+  objectId: computePayloadHash({ tenantId, objectType, id }),
+});
+
+// Limit decoded bytes even if the gateway omits Content-Length.
+async function readDecision(response: Response) {
+  const limit = 16 * 1024;
+  if (
+    !response.ok ||
+    !response.body ||
+    Number(response.headers.get('content-length')) > limit ||
+    response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
+  ) {
+    await response.body?.cancel();
+    throw new Error('Unavailable permission response');
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      size += value.byteLength;
+      if (size > limit) {
+        throw new Error('Oversize permission decision');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return answer.parse(JSON.parse(Buffer.concat(chunks).toString()));
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+type Check = {
+  tenantId: string;
+  namespace: string;
+  objectId: string;
+  relation: string;
+  subjectType: string;
+  subjectId: string;
+};
+export const checkSpicePermission = async (
+  { tenantId, namespace, objectId, relation, subjectType, subjectId }: Check,
+  env: SpiceEnvironment,
+  signingSecret = env.DOCUMENSO_PROD_SIGNING_SECRET,
+) => {
+  const unavailable = { status: 503 as const, body: { allowed: false, reason: 'PROVIDER_UNAVAILABLE' } };
+  const secret = env.DOCUMENSO_SPICEDB_TOKEN;
+  if (!secret || secret.trim().length < 32 || secret === signingSecret) {
+    return unavailable;
+  }
+  try {
+    const url = new URL(env.DOCUMENSO_SPICEDB_ORIGIN ?? '');
+    if (
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash ||
+      url.username ||
+      url.password ||
+      (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1'))
+    ) {
+      return unavailable;
+    }
+    const response = await fetch(new URL('/v1/permissions/check', url), {
+      method: 'POST',
+      signal: AbortSignal.timeout(2000),
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        consistency: { fullyConsistent: true },
+        resource: spiceObject(tenantId, namespace, objectId),
+        permission: relation,
+        subject: { object: spiceObject(tenantId, subjectType, subjectId) },
+      }),
+    });
+    const result = await readDecision(response);
+    return {
+      status: 200 as const,
+      body: {
+        allowed: result.permissionship === 'PERMISSIONSHIP_HAS_PERMISSION',
+        reason: result.permissionship,
+        checkedAt: result.checkedAt.token,
+      },
+    };
+  } catch {
+    return unavailable;
+  }
+};
+// Always derive the subject and the resource from authenticated request
+// context and the resolved database envelope. Never reuse a read verdict.
+export const envelopeWriteDecision = async (
+  envelope: { id: string; type: string; team: { organisationId: string } },
+  userId: number,
+  env: SpiceEnvironment = process.env,
+) => {
+  const tenantId = envelope.team.organisationId;
+  if (!isFeatureEnabled(env, 'R33-F09', tenantId)) {
+    return 'LOCAL';
+  }
+  if (!Number.isSafeInteger(userId) || userId < 1 || !['TEMPLATE', 'DOCUMENT'].includes(envelope.type)) {
+    return 'DENIED';
+  }
+  const result = await checkSpicePermission(
+    {
+      tenantId,
+      namespace: envelope.type === 'TEMPLATE' ? 'template' : 'envelope',
+      objectId: envelope.id,
+      relation: 'editor',
+      subjectType: 'user',
+      subjectId: String(userId),
+    },
+    env,
+  );
+  if (result.status !== 200) {
+    return 'UNAVAILABLE';
+  }
+  return result.body.allowed ? 'ALLOWED' : 'DENIED';
+};

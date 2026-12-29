@@ -1,26 +1,15 @@
 import { prisma } from '@documenso/prisma';
-import { z } from 'zod';
+import {
+  checkSpicePermission,
+  type SpiceEnvironment,
+} from '../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
+
+export { type SpiceEnvironment, spiceObject } from '../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
+
 import type { FeatureStateRow } from '../prod-batch-1/prisma_repositories';
-import { computePayloadHash } from '../prod-batch-1/shared_primitives';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
 import { progressHistory } from '../prod-foundation/progress';
 import { computeTupleProofDigest, evaluateRebacTupleDecision, f09CreateSchema } from './f09_rebac_isolation';
-
-export type SpiceEnvironment = Record<string, string | undefined>;
-const answer = z.object({
-  permissionship: z.enum([
-    'PERMISSIONSHIP_HAS_PERMISSION',
-    'PERMISSIONSHIP_NO_PERMISSION',
-    'PERMISSIONSHIP_CONDITIONAL_PERMISSION',
-  ]),
-  checkedAt: z.object({ token: z.string().min(1).max(4096) }),
-});
-
-// Namespacing both ends prevents equal resource IDs in different tenants from sharing a tuple.
-export const spiceObject = (tenantId: string, objectType: string, id: string) => ({
-  objectType,
-  objectId: computePayloadHash({ tenantId, objectType, id }),
-});
 
 const isBound = async (principal: ProdPrincipal, namespace: string, id: string) => {
   const organisationId = principal.tenantId;
@@ -70,7 +59,6 @@ export const checkPermission = async (
   env: SpiceEnvironment,
 ) => {
   const denied = (reason: string) => ({ status: 200 as const, body: { allowed: false, reason } });
-  const unavailable = { status: 503 as const, body: { allowed: false, reason: 'PROVIDER_UNAVAILABLE' } };
   const parsed = f09CreateSchema.safeParse(row.payload_json);
   if (
     row.tenant_id !== principal.tenantId ||
@@ -99,47 +87,5 @@ export const checkPermission = async (
   if (!(await isBound(principal, namespace, objectId))) {
     return denied('UNBOUND_RESOURCE');
   }
-  const secret = env.DOCUMENSO_SPICEDB_TOKEN;
-  if (!secret || secret.trim().length < 32 || secret === signingSecret) {
-    return unavailable;
-  }
-  try {
-    const url = new URL(env.DOCUMENSO_SPICEDB_ORIGIN ?? '');
-    if (
-      url.pathname !== '/' ||
-      url.search ||
-      url.hash ||
-      url.username ||
-      url.password ||
-      (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1'))
-    ) {
-      return unavailable;
-    }
-    const response = await fetch(new URL('/v1/permissions/check', url), {
-      method: 'POST',
-      signal: AbortSignal.timeout(2000),
-      redirect: 'error',
-      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        consistency: { fullyConsistent: true },
-        resource: spiceObject(tenantId, namespace, objectId),
-        permission: relation,
-        subject: { object: spiceObject(tenantId, subjectType, subjectId) },
-      }),
-    });
-    if (!response.ok) {
-      return unavailable;
-    }
-    const result = answer.parse(await response.json());
-    return {
-      status: 200 as const,
-      body: {
-        allowed: result.permissionship === 'PERMISSIONSHIP_HAS_PERMISSION',
-        reason: result.permissionship,
-        checkedAt: result.checkedAt.token,
-      },
-    };
-  } catch {
-    return unavailable;
-  }
+  return checkSpicePermission(tuple, env, signingSecret);
 };

@@ -5,6 +5,7 @@ import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
 import { createLiveDocumensoAuthGuard } from '../../apps/remix/server/api/prod-auth-guard';
 import { createLiveF09Route } from '../../apps/remix/server/api/prod-batch-2/f09-mount';
+import { envelopeWriteDecision } from '../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
 import { spiceObject } from '../../core/prod-batch-2/f09_spicedb';
 import { signProdBearerToken } from '../../core/prod-foundation/prod_auth_guard';
 import { seedStudioAdmin, seedStudioEnvelope } from '../../core/prod-foundation/studio-fixtures';
@@ -38,7 +39,7 @@ const run = async () => {
     }
     return response.json();
   };
-  const schema = 'definition user {}\ndefinition envelope {\n  relation viewer: user\n}';
+  const schema = 'definition user {}\ndefinition envelope {\n  relation viewer: user\n  relation editor: user\n}';
   for (let attempt = 0; ; attempt++) {
     try {
       await send('/v1/schema/write', { schema });
@@ -109,19 +110,26 @@ const run = async () => {
         assert.ok(result.checkedAt?.length);
       }
     };
-    const change = (operation: string, tenant = tenantId) =>
+    const change = (operation: string, tenant = tenantId, relation = 'viewer') =>
       send('/v1/relationships/write', {
         updates: [
           {
             operation,
             relationship: {
               resource: spiceObject(tenant, 'envelope', documentId),
-              relation: 'viewer',
+              relation,
               subject: { object: spiceObject(tenant, 'user', actorId) },
             },
           },
         ],
       });
+    const edit = () =>
+      envelopeWriteDecision({ id: documentId, type: 'DOCUMENT', team: { organisationId: tenantId } }, user.id, env);
+    assert.equal(await edit(), 'DENIED');
+    await change('OPERATION_TOUCH', tenantId, 'editor');
+    assert.equal(await edit(), 'ALLOWED');
+    await change('OPERATION_DELETE', tenantId, 'editor');
+    assert.equal(await edit(), 'DENIED');
     await change('OPERATION_TOUCH', randomUUID());
     await check('PERMISSIONSHIP_NO_PERMISSION');
     await change('OPERATION_TOUCH');

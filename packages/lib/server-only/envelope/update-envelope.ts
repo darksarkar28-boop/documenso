@@ -7,6 +7,7 @@ import type { DocumentMeta, DocumentVisibility, Prisma, TemplateType } from '@pr
 import { DocumentStatus, EnvelopeType, FolderType, WebhookTriggerEvents } from '@prisma/client';
 import { isDeepEqual } from 'remeda';
 
+import { envelopeWriteDecision } from '../../../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
 import { TEAM_DOCUMENT_VISIBILITY_MAP } from '../../constants/teams';
 import { AppError, AppErrorCode } from '../../errors/app-error';
 import type { TDocumentAccessAuthTypes, TDocumentActionAuthTypes } from '../../types/document-auth';
@@ -315,12 +316,31 @@ export const updateEnvelope = async ({
   //   return envelope;
   // }
 
+  // A positive R22 editor decision can only narrow existing local authority.
+  // Check immediately before the transaction, without holding a database lock
+  // over remote I/O. Neither policy previews nor caller headers grant access.
+  const decision = await envelopeWriteDecision(envelope, userId);
+  if (decision === 'UNAVAILABLE') {
+    throw new AppError(AppErrorCode.RETRY_EXCEPTION, { message: 'OWN19_PROVIDER_UNAVAILABLE' });
+  }
+  if (decision === 'DENIED') {
+    throw new AppError(AppErrorCode.FORBIDDEN, { message: 'Envelope editor permission required' });
+  }
+
   const updatedEnvelope = await prisma.$transaction(async (tx) => {
     await assertEnvelopeMutable(envelope, tx);
 
     const result = await tx.envelope.update({
       where: {
         id: envelope.id,
+        ...(decision === 'ALLOWED'
+          ? {
+              teamId: envelope.teamId,
+              type: envelope.type,
+              deletedAt: null,
+              team: { organisationId: envelope.team.organisationId },
+            }
+          : {}),
       },
       data: {
         title: data.title,
