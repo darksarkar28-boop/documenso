@@ -13,6 +13,8 @@ assert.ok(tenantKeys.length > 0, 'Expected at least one mounted Studio feature')
 const serverKeys = [
   ...tenantKeys,
   'DOCUMENSO_EMBED_SIGNING_KEY',
+  'DOCUMENSO_R38_FIELDS_URL',
+  'DOCUMENSO_R38_FIELDS_TOKEN',
   'DOCUMENSO_SPICEDB_ORIGIN',
   'DOCUMENSO_SPICEDB_TOKEN',
   'DOCUMENSO_STUDIO_OTLP_ORIGIN',

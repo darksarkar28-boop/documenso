@@ -1,5 +1,6 @@
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
+import { type FieldScorer, r38FieldScorer } from '../../../../../core/prod-batch-1/f04_r38';
 import {
   type Batch1PrismaClientLike,
   createBatch1PrismaRepositories,
@@ -14,6 +15,7 @@ export const createIsolatedF04App = (deps: {
   authGuard: ProdAuthGuard;
   enforceEnvelope?: boolean;
   prismaClient: Batch1PrismaClientLike;
+  scorer?: FieldScorer;
   getSigningSecret: () => string;
 }): Hono => {
   const repositories = createBatch1PrismaRepositories(deps.prismaClient);
@@ -26,6 +28,7 @@ export const createIsolatedF04App = (deps: {
       repository: deps.enforceEnvelope
         ? bindEnvelope(app, 'R33-F04', deps.authGuard, repositories.f04)
         : repositories.f04,
+      scorer: deps.scorer,
       getSigningSecret: deps.getSigningSecret,
     }),
   );
@@ -41,6 +44,7 @@ export const createLiveF04Route = (envSource: Record<string, string | undefined>
     authGuard,
     prismaClient,
     enforceEnvelope: true,
+    scorer: r38FieldScorer(envSource),
     getSigningSecret: () => envSource.DOCUMENSO_EMBED_SIGNING_KEY ?? '',
   });
 };

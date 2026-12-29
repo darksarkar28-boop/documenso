@@ -12,3 +12,13 @@ Session checks in the browser protect against integration mistakes. The existing
 Pass the complete verification response, including `frameGrant`, to the SDK. The versioned reference is public metadata. The signing server validates the active grant, issued expiration, host origin, tenant, envelope and pending recipient before it restricts framing to the verified host. Existing recipient links issued without Studio keep their own access rules. Reissue older grants to populate the expiration and rotate the reference.
 
 Run `node scripts/ci/pack-embedded-host.mjs` from the repository root to build the ESM host and declarations, package the allowlisted files, and test an offline install in a temporary directory. Use the displayed archive path to install it locally. This command does not publish a package.
+
+### Optional structured field scoring
+
+Set both server-only Remix variables `DOCUMENSO_R38_FIELDS_URL` (an HTTPS endpoint) and `DOCUMENSO_R38_FIELDS_TOKEN` (a dedicated random bearer secret of at least 32 characters). Leave both unset for local validation. Plain HTTP is accepted only on loopback for tests.
+
+R38 receives a JSON POST with a random requestId, an opaque tenantKey and source. The source is one compact JSON declaration per line in key, type, required order. Use non-sensitive field identifiers. No signer data, document text, field contents, metadata or origin grants are supplied. Respond with application/json, echo requestId and tenantKey, and supply one ordered span per declaration in spans. Each span has a zero-based start, exclusive end and confidence from 0 through 1. Offsets cover each entire ASCII declaration, excluding line breaks.
+
+The stored score uses 60% local validation and 40% mean verified confidence. A timeout after 700 ms, an oversized or malformed response, missing coverage, invalid offsets or a correlation mismatch returns local scoring. Only field declarations can be assessed. The scorer cannot issue a token, loosen frame restrictions or grant access. Revocation never waits for the service.
+
+Run `npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts f04_r38` against disposable PostgreSQL. The loopback fixture covers calibration, replay, denied access, fallback, revocation and schema compliance.

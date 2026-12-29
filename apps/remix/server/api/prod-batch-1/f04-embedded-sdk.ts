@@ -6,6 +6,7 @@ import {
   embeddedPublicKey,
   verifyEmbeddedSessionToken,
 } from '../../../../../core/prod-batch-1/f04_embedded_sdk';
+import type { FieldScorer } from '../../../../../core/prod-batch-1/f04_r38';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
 import { sha256Hex } from '../../../../../core/prod-batch-1/shared_primitives';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
@@ -35,10 +36,12 @@ const applyNoStoreHeaders = (c: Context): void => {
 export const createF04EmbeddedSdkRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
+  scorer?: FieldScorer;
   getSigningSecret: () => string;
 }): Hono => {
   const service = createF04EmbeddedSdkService({
     repository: deps.repository,
+    scorer: deps.scorer,
     getSigningSecret: deps.getSigningSecret,
   });
 

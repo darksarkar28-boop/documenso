@@ -2,6 +2,7 @@ import { createPrivateKey, createPublicKey, randomUUID, sign, verify } from 'nod
 import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
+import { assessFields, type FieldAssessment, type FieldScorer } from './f04_r38';
 import type { FeatureStateRepository, FeatureStateRow } from './prisma_repositories';
 import {
   type AuditTransition,
@@ -173,6 +174,7 @@ type F04StoredPayload = {
   metadata: Record<string, unknown>;
   complianceScore: number;
   calibrationApplied: boolean;
+  grounding?: FieldAssessment['grounding'];
   tokenDigest: string;
   tokenExpiresAt: number;
   auditChain: AuditTransition[];
@@ -719,6 +721,7 @@ const buildSessionCloudEvent = (params: {
 export const createF04EmbeddedSdkService = (deps: {
   repository: FeatureStateRepository;
   getSigningSecret: () => string;
+  scorer?: FieldScorer;
   resilience?: ReturnType<typeof createTenantResilienceController>;
 }) => {
   const resilience = deps.resilience ?? createTenantResilienceController();
@@ -827,11 +830,17 @@ export const createF04EmbeddedSdkService = (deps: {
       };
     }
 
+    const assessment = await assessFields(
+      deps.scorer,
+      principal.tenantId,
+      input.structuredOutputFields,
+      configValidation,
+    );
     const auditChain = appendAuditTransition([], {
       fromStatus: 'NONE',
       toStatus: initialStatus,
       actorId: principal.actorId,
-      payloadHash: requestHash,
+      payloadHash: assessment.grounding ? computePayloadHash({ requestHash, assessment }) : requestHash,
     });
     const latestChecksum = auditChain[auditChain.length - 1]?.auditChecksum ?? GENESIS_CHECKSUM;
 
@@ -848,8 +857,7 @@ export const createF04EmbeddedSdkService = (deps: {
       structuredOutputFields: input.structuredOutputFields,
       redirectUrl: input.redirectUrl,
       metadata: input.metadata,
-      complianceScore: configValidation.complianceScore,
-      calibrationApplied: configValidation.calibrationApplied,
+      ...assessment,
       tokenDigest: sha256Hex(tokenResult.token),
       tokenExpiresAt: tokenResult.claims.exp,
       auditChain,
@@ -1075,7 +1083,23 @@ export const createF04EmbeddedSdkService = (deps: {
       tokenReissued = true;
     }
 
+    // Reuse the last verified assessment for an unrelated theme or status
+    // change. Never delay revocation on an inference request.
+    const assessment: FieldAssessment =
+      input.structuredOutputFields === undefined
+        ? {
+            complianceScore: prevPayload.complianceScore ?? configValidation.complianceScore,
+            calibrationApplied: prevPayload.calibrationApplied ?? configValidation.calibrationApplied,
+            ...(prevPayload.grounding ? { grounding: prevPayload.grounding } : {}),
+          }
+        : await assessFields(
+            nextStatus === 'REVOKED' || nextStatus === 'EXPIRED' ? undefined : deps.scorer,
+            principal.tenantId,
+            nextFields,
+            configValidation,
+          );
     const updatePayloadHash = computePayloadHash({
+      ...assessment,
       status: nextStatus,
       allowedOrigins: configValidation.normalizedOrigins,
       productionMode: nextProductionMode,
@@ -1110,8 +1134,7 @@ export const createF04EmbeddedSdkService = (deps: {
       structuredOutputFields: nextFields,
       redirectUrl: nextRedirectUrl,
       metadata: nextMetadata,
-      complianceScore: configValidation.complianceScore,
-      calibrationApplied: configValidation.calibrationApplied,
+      ...assessment,
       tokenExpiresAt,
       tokenDigest: embeddedToken ? sha256Hex(embeddedToken) : null,
       auditChain: extendedAuditChain,
@@ -1162,7 +1185,7 @@ export const createF04EmbeddedSdkService = (deps: {
         tokenReissued,
         embeddedToken,
         cspFrameAncestors: configValidation.cspFrameAncestors,
-        complianceScore: configValidation.complianceScore,
+        complianceScore: assessment.complianceScore,
         event,
         sseFrame,
         latencyMs: measureServerLatencyMs(startMark),
