@@ -99,6 +99,10 @@ it('calibrates only verified field declarations, preserves replays and falls bac
       res.end('{');
       return;
     }
+    if (mode === 'stalled-body') {
+      res.write('{"spans":[');
+      return;
+    }
     if (mode === 'timeout') {
       return;
     }
@@ -207,8 +211,10 @@ it('calibrates only verified field declarations, preserves replays and falls bac
     console.log('R38 loopback and local validation P95 (ms)', p95(latency), p95(local));
     expect(p95(latency)).toBeLessThan(950);
     expect(p95(local)).toBeLessThan(35);
-    for (mode of ['offline', 'invalid', 'oversize', 'redirect', 'timeout']) {
+    for (mode of ['offline', 'invalid', 'oversize', 'redirect', 'timeout', 'stalled-body']) {
+      const started = performance.now();
       expect(await assessFields(scorer, tenantId, fields, fallback)).toEqual(fallback);
+      expect(performance.now() - started, mode).toBeLessThan(500);
     }
   } finally {
     server.closeAllConnections();

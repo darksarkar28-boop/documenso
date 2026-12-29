@@ -30,6 +30,8 @@ export type FieldAssessment = {
 };
 
 const limit = 16384;
+// Leave time for local scoring and persistence within the 500 ms fallback budget.
+const scoringDeadlineMs = 300;
 
 export function r38FieldScorer(env: Record<string, string | undefined>): FieldScorer | undefined {
   const endpoint = env.DOCUMENSO_R38_FIELDS_URL;
@@ -59,7 +61,7 @@ export function r38FieldScorer(env: Record<string, string | undefined>): FieldSc
       const response = await fetch(url, {
         method: 'POST',
         redirect: 'error',
-        signal: AbortSignal.timeout(700),
+        signal: AbortSignal.timeout(scoringDeadlineMs),
         headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
         body: JSON.stringify(input),
       });
