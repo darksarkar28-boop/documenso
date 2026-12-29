@@ -21,6 +21,15 @@ export const Contracts = (
 ).documenso.sdk.v1.Contracts;
 
 type Grant = { apiVersion: string; contractFingerprint: string; openApiSchemaSha256: string };
+
+const MANAGEMENT_RPC_NAMES = [
+  'listGrants',
+  'createGrant',
+  'getGrant',
+  'updateGrant',
+  'deleteGrant',
+  'watchGrant',
+] as const;
 // Only bind on loopback. The sidecar terminates TLS and shares the HTTP
 // handler's feature gates, grant validation and PostgreSQL quota bucket.
 export async function serveGrantDiscovery(
@@ -62,9 +71,17 @@ export async function serveGrantDiscovery(
       done({ code: status.UNAVAILABLE, details: 'Discovery unavailable' });
     }
   };
+  const management = grantManagement(env);
+  const implementation = { getGrantContract, ...management };
+  for (const name of MANAGEMENT_RPC_NAMES) {
+    if (typeof implementation[name] !== 'function') {
+      throw new Error(`Incomplete SDK grant gRPC registration: missing ${name}`);
+    }
+  }
+
   const credentials = ServerCredentials.createSsl(null, [{ private_key: privateKey, cert_chain: certificate }]);
   const server = new Server({ 'grpc.max_receive_message_length': 8192, 'grpc.max_concurrent_streams': 64 });
-  server.addService(Contracts.service, { getGrantContract, ...grantManagement(env) });
+  server.addService(Contracts.service, implementation);
   const bound = await new Promise<number>((resolve, reject) => {
     server.bindAsync(`127.0.0.1:${port}`, credentials, (error, actual) => {
       if (error) {

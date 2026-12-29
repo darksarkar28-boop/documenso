@@ -36,6 +36,23 @@ export async function discoveryClient(env: Record<string, string | undefined>) {
     const client = new Contracts(`127.0.0.1:${port}`, credentials.createSsl(pem), {
       'grpc.ssl_target_name_override': 'localhost',
     });
+    const expectedMethods = [
+      'listGrants',
+      'createGrant',
+      'getGrant',
+      'updateGrant',
+      'deleteGrant',
+      'watchGrant',
+      'getGrantContract',
+    ];
+    const clientMethods = client as unknown as Record<string, unknown>;
+    for (const method of expectedMethods) {
+      if (typeof clientMethods[method] !== 'function') {
+        client.close();
+        server.forceShutdown();
+        throw new Error(`Generated gRPC client is missing ${method}`);
+      }
+    }
     return {
       client,
       get(id: string, tenant: string, keys: string[]) {
