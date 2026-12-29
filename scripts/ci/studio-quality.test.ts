@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { once } from 'node:events';
 import { appendFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { env as processEnvironment } from 'node:process';
 import { prisma } from '@documenso/prisma';
 import { openApiDocument } from '@documenso/trpc/server/open-api';
+import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { expect, it } from 'vitest';
 import { features } from '../../apps/remix/app/components/prod-studio/features';
@@ -12,6 +14,7 @@ import { createLiveDocumensoAuthGuard } from '../../apps/remix/server/api/prod-a
 import { createLiveF15Route } from '../../apps/remix/server/api/prod-batch-3/f15-mount';
 import { canonicalJson } from '../../core/prod-batch-1/shared_primitives';
 import { detectOpenApiContractDrift, f15CreateSchema } from '../../core/prod-batch-3/f15_ci_quality_suite';
+import { qualityReporter } from '../../core/prod-batch-3/f15_reporter';
 import { signProdBearerToken } from '../../core/prod-foundation/prod_auth_guard';
 import { postgresTenantPolicy, protectProductionMutations } from '../../core/prod-foundation/tenant-policy';
 import { studioContracts } from './studio-contracts';
@@ -151,8 +154,36 @@ it('measures the live tenant boundary and stores a signed CI verdict on disposab
     const evidenceSignature = sign(null, Buffer.from(canonicalJson({ tenantId, report })), privateKey).toString(
       'base64url',
     );
-    const key = randomUUID();
     const signed = { ...report, evidenceSignature };
+    const listener = serve({ hostname: '127.0.0.1', port: 0, fetch: app.fetch });
+    await once(listener, 'listening');
+    try {
+      const address = listener.address();
+      if (!address || typeof address === 'string') {
+        throw new Error('Missing port');
+      }
+      const settings = {
+        DOCUMENSO_CI_VERIFICATION_KEY: env.DOCUMENSO_CI_VERIFICATION_KEY,
+        DOCUMENSO_CI_REPORT_TENANT: tenantId,
+        DOCUMENSO_CI_REPORT_TOKEN: headers.authorization.slice(7),
+        DOCUMENSO_CI_REPORT_ORIGIN: `http://127.0.0.1:${address.port}`,
+      };
+      const reporter = qualityReporter(settings);
+      await expect(reporter.publish({ ...signed, commitSha: '0'.repeat(40) })).rejects.toThrow('Unsigned');
+      await expect(
+        qualityReporter({ ...settings, DOCUMENSO_CI_REPORT_TENANT: others[0] }).publish(signed),
+      ).rejects.toThrow('mismatched');
+      expect(() => qualityReporter({ ...settings, DOCUMENSO_CI_REPORT_ORIGIN: 'http://ci.example.org' })).toThrow();
+      await expect(
+        qualityReporter({ ...settings, DOCUMENSO_CI_REPORT_TOKEN: randomUUID() }).publish(signed),
+      ).rejects.toThrow('reporting failed');
+      expect(await reporter.publish(signed)).toBe('PASSED');
+      expect(await reporter.publish(signed)).toBe('PASSED');
+      expect(await prisma.documensoCiQualitySnapshotsF15.count({ where: { tenant_id: tenantId } })).toBe(2);
+    } finally {
+      listener.close();
+    }
+    const key = randomUUID();
     const result = await post(signed, key);
     expect(result.status).toBe(201);
     const outcome = await result.json();

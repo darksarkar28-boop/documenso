@@ -24,11 +24,17 @@ jobs:
   policy:
     name: Documenso Policy
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
+    outputs:
+      started: ${{ steps.clock.outputs.started }}
     permissions:
       contents: read
       pull-requests: read
     steps:
+      - name: Start quality budget
+        id: clock
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -70,7 +76,7 @@ jobs:
       - policy
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 8
     services:
       postgres:
         image: postgres:15
@@ -149,3 +155,12 @@ jobs:
         run: |
           npx playwright install --only-shell chromium
           node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-studio-browser.ts --disposable --mounted
+
+      - name: Enforce the eight-minute Studio pipeline budget
+        env:
+          STARTED: ${{ needs.policy.outputs.started }}
+        run: |
+          [[ "$STARTED" =~ ^[0-9]+$ ]]
+          elapsed=$(( $(date +%s) - STARTED ))
+          echo "Policy through browser verification took ${elapsed}s. The budget is under 480s." >> "$GITHUB_STEP_SUMMARY"
+          (( elapsed >= 0 && elapsed < 480 ))
