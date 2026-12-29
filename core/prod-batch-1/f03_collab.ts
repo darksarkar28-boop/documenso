@@ -2,15 +2,67 @@ import type { Hono } from 'hono';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { ProdAuthGuard } from '../prod-foundation/prod_auth_guard';
 import { f03UpdateSchema } from './f03_auto_fields';
+import type { WatchedPlacement } from './f03_revisions';
 
 type Snapshot = { version: number; bytes: Buffer };
 type UpdateBatch = Map<string, Promise<Snapshot | null>>;
 
 // Loopback reverse-proxy target. A binary frame is a versioned UTF-8 JSON
 // delta. Never broadcast a writer's record to another principal.
-export function placementSockets(app: Hono, port: number, guard?: ProdAuthGuard) {
+export function placementSockets(
+  app: Hono,
+  port: number,
+  guard?: ProdAuthGuard,
+  revisions?: (watches: WatchedPlacement[]) => Promise<Set<string>>,
+) {
   const server = new WebSocketServer({ host: '127.0.0.1', port, maxPayload: 131072, perMessageDeflate: false });
-  const peers = new Map<WebSocket, { key: string; refresh: (batch?: UpdateBatch) => Promise<void> }>();
+  const peers = new Map<
+    WebSocket,
+    { key: string; current: () => WatchedPlacement; refresh: (batch?: UpdateBatch) => Promise<void> }
+  >();
+
+  // A process-local broadcast cannot see HTTP commits or another worker's
+  // writes. Compare only tenant, placement ID and version in one batch per
+  // tick. Every changed snapshot still goes through a fresh authorized GET.
+  let checking = false;
+  let lastAuth = Date.now();
+  const check = async () => {
+    if (checking || !revisions || !peers.size) {
+      return;
+    }
+    checking = true;
+    try {
+      const watches = new Map<string, WatchedPlacement>();
+      for (const peer of peers.values()) {
+        const placement = peer.current();
+        if (placement.version < (watches.get(peer.key)?.version ?? Infinity)) {
+          watches.set(peer.key, placement);
+        }
+      }
+      const recheck = Date.now() - lastAuth >= 30000;
+      const changed = recheck ? new Set(watches.keys()) : await revisions([...watches.values()]);
+      if (recheck) {
+        lastAuth = Date.now();
+      }
+      if (!changed.size) {
+        return;
+      }
+      const batch: UpdateBatch = new Map();
+      await Promise.all([...peers.values()].filter((p) => changed.has(p.key)).map((p) => p.refresh(batch)));
+    } catch {
+      // Reconnect from committed state after losing the revision source.
+      for (const peer of peers.keys()) {
+        peer.close(1011, 'Snapshot check unavailable');
+      }
+    } finally {
+      checking = false;
+    }
+  };
+  if (revisions) {
+    const timer = setInterval(() => void check(), 16);
+    timer.unref();
+    server.once('close', () => clearInterval(timer));
+  }
   server.on('connection', async (socket, request) => {
     const match = /^\/v1\/placements\/([A-Za-z0-9_-]{1,128})$/.exec(request.url ?? '');
     const authorization = request.headers.authorization,
@@ -136,7 +188,7 @@ export function placementSockets(app: Hono, port: number, guard?: ProdAuthGuard)
     });
     await refresh();
     if (socket.readyState === WebSocket.OPEN) {
-      peers.set(socket, { key, refresh });
+      peers.set(socket, { key, current: () => ({ tenant, id: match[1], version }), refresh });
     }
   });
   return server;
