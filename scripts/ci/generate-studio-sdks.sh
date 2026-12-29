@@ -27,6 +27,18 @@ for operation in getGrantContract listGrants createGrant getGrant updateGrant de
   grep -rFq --include='*.go' "${operation^}(" "$out/go"
   grep -rFq --include='*.java' "$operation(" "$out/java"
 done
+
+# A source-name grep is not enough for Java: it can pass even when the
+# generated client does not compile against its declared transport/runtime
+# dependencies.  Build the generated client from the exact spec used above.
+# Keep this outside the generator container so Maven can resolve the pinned
+# dependencies without giving the generator access to the repository network.
+if ! command -v mvn >/dev/null; then
+  echo 'Maven is required to compile the generated Java SDK' >&2
+  exit 1
+fi
+mvn -q -f "$out/java/pom.xml" -DskipTests package
+test -f "$out/java/target"/openapi-java-client-*.jar
 PYTHONPYCACHEPREFIX="$RUNNER_TEMP/python-cache" python3 -m compileall -q "$out/python"
 find "$out/go" -name '*.go' -exec gofmt -l {} + >/dev/null
 cat >"$RUNNER_TEMP/client-check.json" <<'JSON'
