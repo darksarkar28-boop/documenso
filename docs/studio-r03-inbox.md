@@ -13,3 +13,9 @@ Run the foundation Vitest suite on disposable PostgreSQL for loopback TLS delive
 The live sender inserts the outbox record and its usage charge in a single PostgreSQL statement. Only an accepted event creates a ledger entry. A retry reads the committed winner in a fresh snapshot and rejects a changed request. A ledger failure rolls back the outbox write.
 
 With an isolated, migrated loopback PostgreSQL database in `.env`, run `CI=true node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-cloudevent-enqueue.ts --disposable`. The CI fixture submits 160 unique events for four tenants through the authenticated Hono route, checks replays and counts, and removes its own rows. The 50 ms P95 budget covers durable enqueue. The report separately times the whole request, including tenant policy. The delivery worker stays off during the test. Run the foundation Vitest suite for concurrent deduplication, rollback and the signed R03 loopback delivery tests.
+
+## Handling damaged audit history
+
+Apply migration `20261230000001_f13_quarantine` before starting the new worker. A worker that detects invalid audit history records a `quarantined_at` timestamp and emits `CORRUPT` for the subscription. Future polls skip that row across restarts. The worker preserves the original evidence, status, attempt count, version and ledger. Another due event can proceed on the next poll.
+
+Alert on `CORRUPT` and inspect quarantined rows scoped to the affected tenant and subscription. Preserve a copy for investigation. Allow redelivery only after restoring trusted evidence, checking the chain and envelope seal, and reconciling the original event ID with the receiver. Clear the timestamp only on that repaired row in the same transaction. Never create a replacement usage charge.

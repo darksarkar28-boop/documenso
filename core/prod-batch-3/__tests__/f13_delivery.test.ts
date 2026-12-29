@@ -223,6 +223,37 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
       await prisma.$executeRaw`UPDATE documenso_cloudevents_outbox_f13 SET payload_json=jsonb_set(payload_json,'{delivery,envelope,data,eventPayload,invoice}','20') WHERE tenant_id=${tenantId} AND id=${changedId}`;
       expect(await poll()).toBe('DEAD_LETTERED');
       expect(received).toHaveLength(4);
+      // A damaged audit chain must never be advanced, billed again or delivered.
+      const broken = await create(randomUUID());
+      expect(broken.status).toBe(201);
+      const brokenId = (await broken.json()).record.id;
+      await prisma.$executeRaw`UPDATE documenso_cloudevents_outbox_f13
+        SET payload_json=jsonb_set(payload_json,'{auditChain}','[]'),created_at=now()-interval '1 hour'
+        WHERE tenant_id=${tenantId} AND id=${brokenId}`;
+      const evidence = () =>
+        prisma.documensoCloudeventsOutboxF13.findFirstOrThrow({
+          where: { ...where, id: brokenId },
+          select: { status: true, version: true, payload_json: true, audit_checksum: true },
+        });
+      const damaged = await evidence();
+      const valid = await create(randomUUID(), { eventPayload: { invoice: 87 } });
+      expect(valid.status).toBe(201);
+      const charges = await prisma.documensoProdUsageLedger.count({ where });
+      responses.push(204);
+      expect(await poll()).toBe('CORRUPT');
+      expect(received).toHaveLength(4);
+      expect(await poll()).toBe('ACKNOWLEDGED');
+      expect(await poll()).toBe('IDLE');
+      expect(received).toHaveLength(5);
+      expect(JSON.parse(received[4].body).data.eventPayload.invoice).toBe(87);
+      expect(received[4].valid).toBe(true);
+      expect(await evidence()).toEqual(damaged);
+      expect(
+        await prisma.documensoCloudeventsOutboxF13.count({
+          where: { ...where, id: brokenId, quarantined_at: { not: null } },
+        }),
+      ).toBe(1);
+      expect(await prisma.documensoProdUsageLedger.count({ where })).toBe(charges);
       expect((await create(randomUUID(), { queueDelivery: false })).status).toBe(201);
       expect(await poll()).toBe('IDLE');
     } finally {

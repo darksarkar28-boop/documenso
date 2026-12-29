@@ -66,7 +66,7 @@ export const dispatchNext = async (
   }
   const [row] = await prisma.$queryRaw<FeatureStateRow[]>`
     SELECT * FROM documenso_cloudevents_outbox_f13
-    WHERE tenant_id=${route.tenantId} AND deleted_at IS NULL AND status IN ('ENQUEUED','DISPATCHED')
+    WHERE tenant_id=${route.tenantId} AND deleted_at IS NULL AND quarantined_at IS NULL AND status IN ('ENQUEUED','DISPATCHED')
       AND payload_json->'delivery'->>'subscriptionId'=${route.id}
       AND (payload_json->'nextAttemptAt') <= to_jsonb(${Date.now()}::bigint)
     ORDER BY created_at,id LIMIT 1`;
@@ -76,7 +76,14 @@ export const dispatchNext = async (
   const payload = row.payload_json as F13PayloadState;
   const { delivery, maxAttempts, attemptCount } = payload;
   if (!progressHistory(row)) {
-    return 'CORRUPT';
+    // Never append to invalid history. Keep the complete evidence for recovery.
+    // A concurrent claim, quarantine or repair must win over this stale read.
+    const changed = await prisma.$executeRaw`
+      UPDATE documenso_cloudevents_outbox_f13 SET quarantined_at=CURRENT_TIMESTAMP
+      WHERE id=${row.id} AND tenant_id=${route.tenantId} AND version=${row.version}
+        AND deleted_at IS NULL AND quarantined_at IS NULL AND status=${row.status}
+        AND audit_checksum=${row.audit_checksum} AND payload_json=${JSON.stringify(payload)}::jsonb`;
+    return changed === 1 ? 'CORRUPT' : 'STALE';
   }
   if (
     !delivery ||
