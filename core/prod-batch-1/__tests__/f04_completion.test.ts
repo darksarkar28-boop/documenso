@@ -96,18 +96,46 @@ it('commits one signed callback only after completion, with durable retry and te
     });
     expect(activate.status).toBe(200);
     expect(await deliverCompletion(env)).toBe('IDLE');
-    const complete = (rollback: boolean) =>
+    const complete = (rollback: boolean, invalid?: 'expired' | 'revoked') =>
       prisma.$transaction(async (tx) => {
-        await tx.envelope.update({ where: { id: documentId }, data: { status: 'COMPLETED', completedAt: new Date() } });
+        if (invalid === 'revoked') {
+          await tx.documensoCoreF04StateF04.update({
+            where: {
+              id: record.id,
+              tenant_id: tenantId,
+            },
+            data: {
+              status: 'REVOKED',
+            },
+          });
+        } else if (invalid === 'expired') {
+          await tx.$executeRaw`UPDATE documenso_core_f04_state_f04 SET
+            payload_json=jsonb_set(payload_json,'{tokenExpiresAt}','0'::jsonb)
+            WHERE id=${record.id} AND tenant_id=${tenantId}`;
+        }
+        await tx.envelope.update({
+          where: {
+            id: documentId,
+          },
+          data: {
+            status: 'COMPLETED',
+            completedAt: new Date(),
+          },
+        });
         await tx.recipient.updateMany({
           where: { envelopeId: documentId },
           data: { signingStatus: 'SIGNED', signedAt: new Date() },
         });
         if (rollback) {
+          // Force the deferred trigger to run before rolling back the fixture.
+          await tx.$executeRaw`SET CONSTRAINTS f04_envelope_completed IMMEDIATE`;
+          expect(await tx.documensoF04Completion.count({ where })).toBe(invalid ? 0 : 1);
           throw new Error('Rollback fixture');
         }
       });
-    await expect(complete(true)).rejects.toThrow('Rollback fixture');
+    for (const invalid of ['expired', 'revoked', undefined] as const) {
+      await expect(complete(true, invalid)).rejects.toThrow('Rollback fixture');
+    }
     expect(await deliverCompletion(env)).toBe('IDLE');
     await complete(false);
     const other = randomUUID();
