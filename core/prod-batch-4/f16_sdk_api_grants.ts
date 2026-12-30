@@ -59,6 +59,88 @@ export type F16PayloadState = {
   latestEvent: CloudEventEnvelope<Record<string, unknown>>;
 };
 
+// Keep the credential verifier, signed evidence and idempotency state in storage.
+// These fields are deliberately enumerated so a new database field is private by default.
+export function publicGrant(row: FeatureStateRow) {
+  const { id, tenant_id, status, version, audit_checksum, created_at, updated_at } = row;
+  const {
+    grantName,
+    sdkLanguage,
+    apiVersion,
+    scopes,
+    rateLimitPerMin,
+    openApiSchemaSha256,
+    contractFingerprint,
+    expiresInDays,
+    expiresAt,
+    note,
+  } = row.payload_json as F16PayloadState;
+  return {
+    id,
+    tenant_id,
+    status,
+    version,
+    audit_checksum,
+    created_at,
+    updated_at,
+    payload_json: {
+      grantName,
+      sdkLanguage,
+      apiVersion,
+      scopes,
+      rateLimitPerMin,
+      openApiSchemaSha256,
+      contractFingerprint,
+      expiresInDays,
+      expiresAt,
+      note,
+    },
+  };
+}
+
+export function publicGrantEvent(event: CloudEventEnvelope) {
+  const { specversion, id, source, type, subject, time, datacontenttype, data } = event;
+  const {
+    tenantId,
+    actorId,
+    grantName,
+    sdkLanguage,
+    apiVersion,
+    rateLimitPerMin,
+    contractFingerprint,
+    expiresAt,
+    status,
+    fromStatus,
+    toStatus,
+    version,
+    auditChecksum,
+  } = data;
+  return {
+    specversion,
+    id,
+    source,
+    type,
+    subject,
+    time,
+    datacontenttype,
+    data: {
+      tenantId,
+      actorId,
+      grantName,
+      sdkLanguage,
+      apiVersion,
+      rateLimitPerMin,
+      contractFingerprint,
+      expiresAt,
+      status,
+      fromStatus,
+      toStatus,
+      version,
+      auditChecksum,
+    },
+  };
+}
+
 export type F16ServiceResult<TData> =
   | {
       ok: true;
@@ -505,7 +587,7 @@ export const createF16SdkApiGrantsService = (deps: {
       ok: true,
       status: 200,
       data: {
-        sseFrame: formatCloudEventSse(event),
+        sseFrame: formatCloudEventSse(publicGrantEvent(event)),
       },
       latencyMs: measureServerLatencyMs(startMark),
     };

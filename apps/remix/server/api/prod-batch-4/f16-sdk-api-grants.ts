@@ -7,6 +7,8 @@ import {
   type F16PayloadState,
   f16CreateSchema,
   f16UpdateSchema,
+  publicGrant,
+  publicGrantEvent,
 } from '../../../../../core/prod-batch-4/f16_sdk_api_grants';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { progressStream } from '../../../../../core/prod-foundation/progress';
@@ -94,9 +96,9 @@ export const createF16SdkApiGrantsRoute = (deps: {
         {
           feature: 'R33-F16',
           replayed: result.data.replayed,
-          record: result.data.record,
+          record: publicGrant(result.data.record),
           issuedKey: result.data.issuedKey,
-          event: result.data.event,
+          event: publicGrantEvent(result.data.event),
           latencyMs: result.latencyMs,
         },
         result.status as ContentfulStatusCode,
@@ -128,7 +130,7 @@ export const createF16SdkApiGrantsRoute = (deps: {
       return c.json(
         {
           feature: 'R33-F16',
-          items: result.data.items,
+          items: result.data.items.map(publicGrant),
           latencyMs: result.latencyMs,
         },
         200 as ContentfulStatusCode,
@@ -191,7 +193,7 @@ export const createF16SdkApiGrantsRoute = (deps: {
       return c.json(
         {
           feature: 'R33-F16',
-          record: result.data.record,
+          record: publicGrant(result.data.record),
           auditValid: result.data.auditValid,
           latencyMs: result.latencyMs,
         },
@@ -272,9 +274,9 @@ export const createF16SdkApiGrantsRoute = (deps: {
       return c.json(
         {
           feature: 'R33-F16',
-          record: result.data.record,
+          record: publicGrant(result.data.record),
           issuedKey: result.data.issuedKey,
-          event: result.data.event,
+          event: publicGrantEvent(result.data.event),
           latencyMs: result.latencyMs,
         },
         200 as ContentfulStatusCode,

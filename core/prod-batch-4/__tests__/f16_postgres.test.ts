@@ -12,6 +12,14 @@ import { postgresTenantPolicy, protectProductionMutations } from '../../prod-fou
 import { SDK_SCHEMA_SHA256, SDK_VERSION } from '../f16_contract';
 import { discoveryClient } from './discovery-client';
 
+function expectPublicFields(value: unknown) {
+  // Check names only so a regression never prints the credential or internal data.
+  const serialized = JSON.stringify(value);
+  for (const field of ['keyDigest', 'grantSignatureHex', 'request_hash', 'idempotency_key', 'auditChain']) {
+    expect(serialized.includes('"' + field + '"'), field).toBe(false);
+  }
+}
+
 verifyStudioFeature(
   'R33-F16',
   createLiveF16Route,
@@ -21,6 +29,8 @@ verifyStudioFeature(
     const key = String(created.issuedKey);
     expect(key).toMatch(/^sdk_[A-Za-z0-9_-]{43}$/);
     expect(replay).not.toHaveProperty('issuedKey');
+    expectPublicFields(created);
+    expectPublicFields(replay);
     const stored = await prisma.documensoApiKeyGrantsF16.findFirstOrThrow({ where: { id, tenant_id: tenant } });
     expect(JSON.stringify(stored)).not.toContain(key);
     const access = (value: string, org: string) =>
@@ -111,6 +121,21 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
       issuedKey: first,
     } = await response.json();
     bucket = sdkGrantBucket(tenant, id);
+    const alias = '/api/v2/documenso/frozen-v1-0-openapi-grpc-typed-client-sdks';
+    for (const base of [path, alias]) {
+      for (const suffix of ['', '/' + id, '/' + id + '/events']) {
+        const res = await app.request(base + suffix, { headers });
+        expect(res.status).toBe(200);
+        expect(res.headers.get('cache-control')).toContain('no-store');
+        if (suffix.endsWith('/events')) {
+          expect((await res.text()).includes('grantSignatureHex')).toBe(false);
+        } else {
+          const result = await res.json();
+          expectPublicFields(result);
+          expect((result.record ?? result.items[0]).payload_json.grantName).toBe('rotation');
+        }
+      }
+    }
     const access = (key: string) =>
       app.request(path + '/' + id + '/contract', {
         headers: { authorization: 'Bearer ' + key, 'x-tenant-id': tenant },
@@ -132,7 +157,9 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
     });
     const update = await change(1, 'ROTATING');
     expect(update.status).toBe(200);
-    const { record, issuedKey: replacement } = await update.json();
+    const rotated = await update.json();
+    expectPublicFields(rotated);
+    const { record, issuedKey: replacement } = rotated;
     expect(record.status).toBe('ACTIVE');
     expect((await access(first)).status).toBe(401);
     expect((await access(replacement)).status).toBe(200);

@@ -5,9 +5,8 @@ import { Hono } from 'hono';
 import { createLiveDocumensoAuthGuard } from '../../apps/remix/server/api/prod-auth-guard';
 import { createLiveF16Route } from '../../apps/remix/server/api/prod-batch-4/f16-mount';
 import { F16_DEDICATED_BASE_PATH } from '../../apps/remix/server/api/prod-batch-4/f16-sdk-api-grants';
-import type { FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import { postgresTenantPolicy, protectProductionMutations } from '../prod-foundation/tenant-policy';
-import type { F16PayloadState } from './f16_sdk_api_grants';
+import type { publicGrant } from './f16_sdk_api_grants';
 
 export function header(metadata: Metadata, name: string) {
   const values = metadata.get(name);
@@ -30,11 +29,12 @@ type Input = {
   note?: string;
   status?: string;
 };
-type Result = { record: FeatureStateRow; replayed?: boolean; auditValid?: boolean; issuedKey?: string };
+type GrantView = ReturnType<typeof publicGrant>;
+type Result = { record: GrantView; replayed?: boolean; auditValid?: boolean; issuedKey?: string };
 type Operation = 'list' | 'get' | 'create' | 'update' | 'delete' | 'watch';
 
-function toWire(row: FeatureStateRow) {
-  const data = row.payload_json as F16PayloadState;
+function toWire(row: GrantView) {
+  const data = row.payload_json;
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -152,7 +152,7 @@ export function grantManagement(env: Record<string, string | undefined>) {
           return;
         }
         if (op === 'list') {
-          const { items } = (await response.json()) as { items: FeatureStateRow[] };
+          const { items } = (await response.json()) as { items: GrantView[] };
           done(null, { items: items.map(toWire) });
         } else if (op === 'delete') {
           const { deleted, ledgerPreserved } = (await response.json()) as {
