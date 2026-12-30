@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { prisma } from '@documenso/prisma';
-import { status } from '@grpc/grpc-js';
+import { type ServiceError, status } from '@grpc/grpc-js';
 import { Hono } from 'hono';
 import { expect, it } from 'vitest';
 import { createLiveDocumensoAuthGuard } from '../../../apps/remix/server/api/prod-auth-guard';
@@ -59,7 +59,13 @@ verifyStudioFeature(
       expect(
         burst.filter((response) => response.status === 429 && response.headers.get('Retry-After') === '60'),
       ).toHaveLength(3);
-      await expect(rpc.get(id, tenant, [key])).rejects.toMatchObject({ code: status.RESOURCE_EXHAUSTED });
+      const denied = rpc.get(id, tenant, [key]);
+      await expect(denied).rejects.toMatchObject({ code: status.RESOURCE_EXHAUSTED });
+      await denied.catch((error: ServiceError) => {
+        expect(error.metadata.get('retry-after')).toEqual(['60']);
+        expect(error.metadata.get('ratelimit-limit')).toEqual(['10']);
+        expect(error.metadata.get('ratelimit-remaining')).toEqual(['0']);
+      });
       await prisma.$executeRaw`UPDATE documenso_prod_tenant_limits SET refilled_at=clock_timestamp()-interval '61 seconds' WHERE tenant_id=${bucket}`;
       const renewed = await access(key, tenant);
       expect(renewed.status).toBe(200);

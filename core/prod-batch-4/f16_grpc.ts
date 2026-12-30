@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import {
   type handleUnaryCall,
   loadPackageDefinition,
+  Metadata,
   Server,
   ServerCredentials,
   type ServiceClientConstructor,
@@ -61,7 +62,14 @@ export async function serveGrantDiscovery(
       if (response.status === 401) {
         done({ code: status.UNAUTHENTICATED, details: 'Invalid grant' });
       } else if (response.status === 429) {
-        done({ code: status.RESOURCE_EXHAUSTED, details: 'Grant quota exceeded' });
+        const trailers = new Metadata();
+        for (const name of ['retry-after', 'ratelimit-limit', 'ratelimit-remaining']) {
+          const value = response.headers.get(name);
+          if (value !== null && /^\d+$/.test(value)) {
+            trailers.set(name, value);
+          }
+        }
+        done({ code: status.RESOURCE_EXHAUSTED, details: 'Grant quota exceeded', metadata: trailers });
       } else if (response.status === 200) {
         done(null, (await response.json()) as Grant);
       } else {

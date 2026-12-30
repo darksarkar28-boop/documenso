@@ -19,7 +19,7 @@ Run `node sdk/v1/build-openapi.mjs /tmp/management.json` with a fresh output pat
 
 From the repository root with the normal server database and signing settings, enable R33-F16 only for the intended tenants. Start `node --import tsx scripts/serve-grant-grpc.ts /run/secrets/key.pem /run/secrets/chain.pem 50051`. The process listens on loopback only. Use a trusted certificate for the server name and place any external exposure behind a managed gRPC ingress. Restart after certificate rotation.
 
-Call `documenso.sdk.v1.Contracts/GetGrantContract` with a grant ID, one `authorization` bearer token and one `x-tenant-id` metadata entry. Unavailable or revoked grants return `UNAUTHENTICATED`. A shared exhausted minute budget returns `RESOURCE_EXHAUSTED`. Honor a 60-second backoff. Other service failures return `UNAVAILABLE`. The integration test creates a disposable TLS certificate, exercises both transports against PostgreSQL and removes the test key.
+Call `documenso.sdk.v1.Contracts/GetGrantContract` with a grant ID, one `authorization` bearer token and one `x-tenant-id` metadata entry. Unavailable or revoked grants return `UNAUTHENTICATED`. A shared exhausted minute budget returns `RESOURCE_EXHAUSTED`. On exhaustion, read the numeric `retry-after` (seconds), `ratelimit-limit` and `ratelimit-remaining` gRPC trailers. Honor the 60-second backoff. Other service failures return `UNAVAILABLE`. The integration test creates a disposable TLS certificate, exercises both transports against PostgreSQL and removes the test key.
 
 ## Manage grants over gRPC
 
@@ -46,7 +46,7 @@ bash scripts/ci/generate-studio-sdks.sh
 bash scripts/ci/test-grant-clients.sh
 ```
 
-The test starts the real grant routes and mutation policy on a private loopback port. All four HTTP clients must read the current fingerprint and reject a different tenant. The TypeScript client also exercises all management operations, one-time credentials, stale updates, replay, stream resume, rotation and deletion. It checks P95 below 15 ms across 100 sequential generated discovery requests including database-backed admission. This measures the local gateway with the HTTP client and response decoding included. It does not measure a public network or gRPC latency.
+The test starts the real grant routes and mutation policy on a private loopback port. All four HTTP clients must read the current fingerprint and reject a different tenant. The TypeScript client also exercises all management operations, one-time credentials, stale updates, replay, stream resume, rotation and deletion. It checks P95 below 15 ms across 100 sequential generated discovery requests including database-backed admission. This measures the local gateway with the HTTP client and response decoding included. The TLS lifecycle test separately checks 100 sequential discovery calls over one real gRPC connection after rotation against the same 15 ms P95 target. Both checks include credential validation and PostgreSQL accounting on loopback.
 
 Use a positive integer for the list limit. Send a quoted version in `If-Match` on PATCH and DELETE. On PATCH the header and `expectedVersion` must agree. A malformed header returns 400 and a mismatched version returns 409 without rotating the key. Existing Studio requests that send only the PATCH body version remain supported. Treat discovery status 503 as unavailable and never as proof of an active grant.
 

@@ -1,4 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { performance } from 'node:perf_hooks';
+import { env as runtime } from 'node:process';
 import { prisma } from '@documenso/prisma';
 import { type ClientReadableStream, Metadata, type ServiceError, status } from '@grpc/grpc-js';
 import { expect, it } from 'vitest';
@@ -102,6 +105,23 @@ it('uses the authenticated Studio grant lifecycle and resumable transitions over
     expect(rotated.issuedKey).toMatch(/^sdk_/);
     await expect(rpc.get(id, tenant, [created.issuedKey])).rejects.toMatchObject({ code: status.UNAUTHENTICATED });
     await expect(rpc.get(id, tenant, [rotated.issuedKey])).resolves.toMatchObject({ apiVersion: '1.0.0' });
+    const timings: number[] = [];
+    for (let index = 0; index < 100; index++) {
+      const started = performance.now();
+      const discovery = await rpc.get(id, tenant, [rotated.issuedKey]);
+      timings.push(performance.now() - started);
+      expect(discovery).toMatchObject({
+        apiVersion: '1.0.0',
+        contractFingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+        openApiSchemaSha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      });
+    }
+    const p95 = timings.sort((a, b) => a - b)[Math.ceil(timings.length * 0.95) - 1];
+    const result = `TLS gRPC discovery P95 ${p95.toFixed(2)} ms over 100 PostgreSQL-backed calls`;
+    if (runtime.GITHUB_STEP_SUMMARY) {
+      appendFileSync(runtime.GITHUB_STEP_SUMMARY, result + '\n');
+    }
+    expect(p95, result).toBeLessThan(15);
     await expect(call('updateGrant', rotate)).rejects.toMatchObject({ code: status.ABORTED });
     await expect(watch(id, 1, auth(other))).rejects.toMatchObject({ code: status.NOT_FOUND });
     await expect(watch(id, 3)).rejects.toMatchObject({ code: status.ABORTED });
