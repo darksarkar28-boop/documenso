@@ -1,9 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { deleteDocument } from '@documenso/lib/server-only/document/delete-document';
 import { updateEnvelope } from '@documenso/lib/server-only/envelope/update-envelope';
+import { deleteTemplate } from '@documenso/lib/server-only/template/delete-template';
 import { prisma } from '@documenso/prisma';
 import { seedDraftDocument } from '@documenso/prisma/seed/documents';
+import { seedBlankTemplate } from '@documenso/prisma/seed/templates';
 import { seedUser, unseedUser } from '@documenso/prisma/seed/users';
 import { expect, it, vi } from 'vitest';
 import { spiceObject } from '../../core/prod-batch-2/f09_spicedb';
@@ -92,7 +95,71 @@ it('requires a fresh tenant-bound editor decision on each real document update',
     vi.stubEnv('DOCUMENSO_PROD_TENANTS_R33_F09', 'another-tenant');
     expect((await edit('Standalone')).title).toBe('Standalone');
     expect(checks).toHaveLength(6);
-    await prisma.envelope.delete({ where: { id: doc.id } });
+    vi.stubEnv('DOCUMENSO_SPICEDB_TOKEN', token);
+    vi.stubEnv('DOCUMENSO_PROD_TENANTS_R33_F09', organisation.id);
+    const template = await seedBlankTemplate(user, team.id);
+    const removeDocument = () =>
+      deleteDocument({
+        id: { type: 'envelopeId', id: doc.id },
+        userId: user.id,
+        teamId: team.id,
+        requestMetadata: { requestMetadata: {}, auth: 'session', source: 'app' },
+      });
+    const removeTemplate = () =>
+      deleteTemplate({
+        id: { type: 'envelopeId', id: template.id },
+        userId: user.id,
+        teamId: team.id,
+      });
+    const ids = [doc.id, template.id];
+    const count = () =>
+      prisma.envelope.count({
+        where: {
+          id: {
+            in: ids,
+          },
+          deletedAt: null,
+        },
+      });
+    const auditCount = () =>
+      prisma.documentAuditLog.count({
+        where: {
+          envelopeId: doc.id,
+        },
+      });
+    const unchanged = await auditCount();
+    for (const reason of ['deny', 'conditional', 'down', 'stale']) {
+      mode = reason;
+      const code = ['deny', 'conditional'].includes(reason) ? 'FORBIDDEN' : 'RETRY_EXCEPTION';
+      await expect(removeDocument()).rejects.toMatchObject({ code });
+      await expect(removeTemplate()).rejects.toMatchObject({ code });
+      expect(await count()).toBe(2);
+      expect(await auditCount()).toBe(unchanged);
+    }
+    const decision = (type: string, id: string) => ({
+      consistency: { fullyConsistent: true },
+      permission: 'editor',
+      resource: spiceObject(organisation.id, type, id),
+      subject: { object: spiceObject(organisation.id, 'user', String(user.id)) },
+    });
+    expect(checks.slice(6)).toEqual(
+      Array.from({ length: 4 }, () => [decision('envelope', doc.id), decision('template', template.id)]).flat(),
+    );
+    mode = 'allow';
+    await removeDocument();
+    await removeTemplate();
+    expect(await count()).toBe(0);
+    expect(checks.slice(-2)).toEqual([decision('envelope', doc.id), decision('template', template.id)]);
+    await prisma.documentMeta.delete({
+      where: {
+        id: template.documentMetaId,
+      },
+    });
+    await prisma.documentData.delete({
+      where: {
+        id: template.envelopeItems[0].documentDataId,
+      },
+    });
     await prisma.documentMeta.delete({ where: { id: doc.documentMetaId } });
     await prisma.documentData.delete({ where: { id: doc.envelopeItems[0].documentDataId } });
   } finally {

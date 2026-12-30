@@ -9,3 +9,9 @@ Run `node --import tsx scripts/replay-r22.ts` as a scheduled worker with the dat
 GET on either policy check alias accepts an optional `X-Documenso-Zed-Token` header. Omit the header to force a fully consistent check. For viewer reads, callers can echo the opaque `checkedAt` token from a previous response. The worker can reuse a matching positive decision for up to 60 seconds, without extending the expiry on a hit. A different token requests at-least-as-fresh consistency at the gateway. The cache is bounded to 1,024 policy decisions and includes the provider credential identity, resource, tenant, principal, policy version and checksum.
 
 Every request first validates the live local binding, active policy, conditions and proof. Denials and unavailable results are never cached. Writes, including editor checks, always require a fresh fully consistent decision. Use tokenless reads when immediate observation of an external revocation is required. The optional header requires no new server secret.
+
+## Document and template writes
+
+For organisations enabled by both `DOCUMENSO_PROD_FEATURES=R33-F09` and `DOCUMENSO_PROD_TENANTS_R33_F09`, configure the HTTPS SpiceDB gateway in `DOCUMENSO_SPICEDB_ORIGIN` and a separate server-only `DOCUMENSO_SPICEDB_TOKEN`. Only loopback tests may use HTTP. The policy schema must expose editor permission on both envelope and template resources.
+
+Document and template updates, owner document cancellation or deletion and template deletion require local permission plus a fully consistent editor check. A conditional decision, denial, missing credential or provider outage prevents the write. The final database predicate verifies the same tenant and resource again. A recipient hiding a document from their own view keeps the separate local visibility rules. Organisations outside the rollout keep local authorization.
