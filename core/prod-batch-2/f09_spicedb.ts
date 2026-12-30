@@ -1,10 +1,12 @@
 import { prisma } from '@documenso/prisma';
-import {
-  checkSpicePermission,
-  type SpiceEnvironment,
-} from '../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
+import { createSpiceReader, type SpiceEnvironment } from '../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
 
-export { type SpiceEnvironment, spiceObject } from '../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
+export {
+  createSpiceReader,
+  type SpiceEnvironment,
+  spiceObject,
+  validZedToken,
+} from '../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
 
 import type { FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
@@ -57,6 +59,8 @@ export const checkPermission = async (
   principal: ProdPrincipal,
   signingSecret: string,
   env: SpiceEnvironment,
+  read = createSpiceReader(),
+  token?: string,
 ) => {
   const denied = (reason: string) => ({ status: 200 as const, body: { allowed: false, reason } });
   const parsed = f09CreateSchema.safeParse(row.payload_json);
@@ -87,5 +91,5 @@ export const checkPermission = async (
   if (!(await isBound(principal, namespace, objectId))) {
     return denied('UNBOUND_RESOURCE');
   }
-  return checkSpicePermission(tuple, env, signingSecret);
+  return read(tuple, env, signingSecret, JSON.stringify([row.id, row.version, row.audit_checksum]), token);
 };

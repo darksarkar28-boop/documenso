@@ -7,7 +7,7 @@ import {
   f09CreateSchema,
   f09UpdateSchema,
 } from '../../../../../core/prod-batch-2/f09_rebac_isolation';
-import { checkPermission } from '../../../../../core/prod-batch-2/f09_spicedb';
+import { checkPermission, createSpiceReader, validZedToken } from '../../../../../core/prod-batch-2/f09_spicedb';
 import type { ProdAuthGuard, ProdRole } from '../../../../../core/prod-foundation/prod_auth_guard';
 import { progressStream } from '../../../../../core/prod-foundation/progress';
 
@@ -20,6 +20,7 @@ export const createF09RebacIsolationRoute = (deps: {
   getSigningSecret: () => string;
   spiceEnv?: Record<string, string | undefined>;
 }): Hono => {
+  const read = createSpiceReader();
   const service = createF09RebacIsolationService({
     repository: deps.repository,
     getSigningSecret: deps.getSigningSecret,
@@ -170,7 +171,18 @@ export const createF09RebacIsolationRoute = (deps: {
       if (!row) {
         return c.json({ allowed: false, reason: 'NOT_FOUND' }, 404);
       }
-      const result = await checkPermission(row, auth.principal, deps.getSigningSecret(), deps.spiceEnv ?? {});
+      const minimum = c.req.header('x-documenso-zed-token');
+      if (minimum !== undefined && !validZedToken(minimum)) {
+        return c.json({ allowed: false, reason: 'INVALID_ZED_TOKEN' }, 400);
+      }
+      const result = await checkPermission(
+        row,
+        auth.principal,
+        deps.getSigningSecret(),
+        deps.spiceEnv ?? {},
+        read,
+        minimum,
+      );
       if (result.body.allowed) {
         const latest = await deps.repository.findByIdForTenant(tenantId, row.id);
         if (!latest || latest.version !== row.version) {
