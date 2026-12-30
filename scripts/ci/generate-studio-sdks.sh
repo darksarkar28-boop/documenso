@@ -57,7 +57,7 @@ import java.lang.reflect.Modifier;
 public final class JavaClientSmoke {
   public static void main(String[] args) throws Exception {
     Class<?> api = Class.forName(args[0]);
-    Class<?> client = Class.forName(api.getPackageName().replace(".api", ".client") + ".ApiClient");
+    Class<?> client = Class.forName(api.getPackageName().replace(".api", "") + ".ApiClient");
     Object clientInstance = client.getConstructor().newInstance();
     boolean instantiated = false;
     for (Constructor<?> constructor : api.getConstructors()) {
