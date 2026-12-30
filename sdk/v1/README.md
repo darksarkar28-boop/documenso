@@ -35,3 +35,17 @@ Send exactly one Studio bearer credential in `authorization` and one matching `x
 | WatchGrant | Supply ID and the last received version, or zero for all history. Resume after the last received version when the bounded stream ends. Cancellation closes the subscription. |
 
 A stale version or conflicting replay returns `ABORTED`. Missing versions return `FAILED_PRECONDITION`. A foreign ID within a valid tenant returns `NOT_FOUND`. The TLS integration suite exercises issue, replay, reads, listing, rotation, denial, stream resumption, quota, deletion and ledger preservation on disposable PostgreSQL.
+
+## Test generated clients without a deployed service
+
+Use Node 24, JDK 17, Maven, Python 3 with pip and Go 1.23 or newer. Point both Prisma database URLs at a disposable loopback PostgreSQL database, apply the migrations, and run the following from the repository root. The test uses the generated sources in the same temporary directory as the generator. It installs Python dependencies there and removes the compiled test harness on exit.
+
+```sh
+export RUNNER_TEMP="$(mktemp -d)"
+bash scripts/ci/generate-studio-sdks.sh
+bash scripts/ci/test-grant-clients.sh
+```
+
+The test starts the real grant routes and mutation policy on a private loopback port. All four HTTP clients must read the current fingerprint and reject a different tenant. The TypeScript client also exercises all management operations, one-time credentials, stale updates, replay, stream resume, rotation and deletion. It checks P95 below 15 ms across 100 sequential generated discovery requests including database-backed admission. This measures the local gateway with the HTTP client and response decoding included. It does not measure a public network or gRPC latency.
+
+Use a positive integer for the list limit. Send a quoted version in `If-Match` on PATCH and DELETE. On PATCH the header and `expectedVersion` must agree. A malformed header returns 400 and a mismatched version returns 409 without rotating the key. Existing Studio requests that send only the PATCH body version remain supported. Treat discovery status 503 as unavailable and never as proof of an active grant.

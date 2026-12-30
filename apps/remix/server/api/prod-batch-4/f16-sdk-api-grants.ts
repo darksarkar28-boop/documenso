@@ -110,8 +110,11 @@ export const createF16SdkApiGrantsRoute = (deps: {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
       }
 
-      const rawLimit = Number(c.req.query('limit') ?? '50');
-      const limit = Number.isFinite(rawLimit) ? rawLimit : 50;
+      const rawLimit = c.req.query('limit') ?? '50';
+      const limit = Number(rawLimit);
+      if (!/^[1-9]\d*$/.test(rawLimit) || !Number.isSafeInteger(limit)) {
+        return c.json({ error: 'INVALID_LIMIT' }, 400, auth.headers);
+      }
       const result = await service.listGrants(auth.principal, limit);
 
       if (!result.ok) {
@@ -140,7 +143,10 @@ export const createF16SdkApiGrantsRoute = (deps: {
       if (!tenant || !key || !deps.isEnabled?.(tenant)) {
         return c.json({ error: 'INVALID_GRANT' }, 401);
       }
-      const record = await deps.repository.findByIdForTenant(tenant, c.req.param('id'));
+      const record = await deps.repository.findByIdForTenant(tenant, c.req.param('id')).catch(() => undefined);
+      if (record === undefined) {
+        return c.json({ error: 'GRANT_LOOKUP_UNAVAILABLE' }, 503);
+      }
       if (!record || !checkSdkCredential(record, key, 'contract:read')) {
         return c.json({ error: 'INVALID_GRANT' }, 401);
       }
@@ -154,7 +160,10 @@ export const createF16SdkApiGrantsRoute = (deps: {
       ) {
         return c.json({ error: 'GRANT_QUOTA_UNAVAILABLE' }, 503);
       }
-      const remaining = await deps.admitGrant(tenant, record.id, rateLimitPerMin);
+      const remaining = await deps.admitGrant(tenant, record.id, rateLimitPerMin).catch(() => undefined);
+      if (remaining === undefined) {
+        return c.json({ error: 'GRANT_QUOTA_UNAVAILABLE' }, 503);
+      }
       c.header('RateLimit-Limit', String(rateLimitPerMin));
       c.header('RateLimit-Remaining', String(remaining ?? 0));
       if (remaining === null) {
@@ -236,6 +245,19 @@ export const createF16SdkApiGrantsRoute = (deps: {
           400 as ContentfulStatusCode,
           auth.headers,
         );
+      }
+
+      // Older Studio callers send only the body version. A supplied HTTP
+      // precondition must agree with it before the service can rotate a key.
+      const ifMatch = c.req.header('if-match');
+      if (ifMatch !== undefined) {
+        const version = /^"([1-9]\d*)"$/.exec(ifMatch)?.[1];
+        if (!version || !Number.isSafeInteger(Number(version))) {
+          return c.json({ error: 'INVALID_VERSION' }, 400, auth.headers);
+        }
+        if (Number(version) !== parsed.data.expectedVersion) {
+          return c.json({ error: 'VERSION_CONFLICT' }, 409, auth.headers);
+        }
       }
 
       const result = await service.updateGrant(auth.principal, c.req.param('id'), parsed.data);
