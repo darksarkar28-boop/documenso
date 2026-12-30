@@ -105,7 +105,7 @@ export function buildGrantApi() {
     get: operation('listGrants', 'GrantList', { params: [{ name: 'limit', in: 'query', schema: integer }] }),
     post: operation('createGrant', 'GrantResult', {
       body: 'GrantCreate',
-      params: [header('Idempotency-Key', { ...text, minLength: 8 })],
+      params: [header('Idempotency-Key', { ...text, minLength: 8, maxLength: 256, pattern: '^[!-~]{8,256}$' })],
     }),
   };
   spec.paths[id] = {

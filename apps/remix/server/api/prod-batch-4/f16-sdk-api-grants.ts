@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/prisma_repositories';
+import { validGrantIdempotencyKey } from '../../../../../core/prod-batch-4/f16_contract';
 import {
   checkSdkCredential,
   createF16SdkApiGrantsService,
@@ -60,10 +61,14 @@ export const createF16SdkApiGrantsRoute = (deps: {
         return c.json({ error: auth.code, message: auth.message }, auth.status as ContentfulStatusCode, auth.headers);
       }
 
-      const idempotencyKey = c.req.header('idempotency-key')?.trim();
-      if (!idempotencyKey || idempotencyKey.length < 8) {
+      const idempotencyKey = c.req.header('idempotency-key');
+      const missingKey = !idempotencyKey || idempotencyKey.length < 8;
+      if (!validGrantIdempotencyKey(idempotencyKey)) {
         return c.json(
-          { error: 'MISSING_IDEMPOTENCY_KEY', message: 'Idempotency-Key header (min 8 chars) is required' },
+          {
+            error: missingKey ? 'MISSING_IDEMPOTENCY_KEY' : 'INVALID_IDEMPOTENCY_KEY',
+            message: 'Idempotency-Key must contain 8 to 256 visible ASCII characters',
+          },
           400 as ContentfulStatusCode,
           auth.headers,
         );

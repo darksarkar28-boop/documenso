@@ -121,6 +121,21 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
     for (const extra of [{ apiVersion: 'future' }, { openApiSchemaSha256: 'a'.repeat(64) }, { scopes: ['admin'] }]) {
       expect((await create(extra)).status).toBe(400);
     }
+    const alias = '/api/v2/documenso/frozen-v1-0-openapi-grpc-typed-client-sdks';
+    for (const base of [path, alias]) {
+      for (const key of ['1234567', 'inner space', 'x'.repeat(257), 'invalidé']) {
+        const denied = await app.request(base, {
+          method: 'POST',
+          headers: { ...headers, 'idempotency-key': key },
+          body: JSON.stringify({ grantName: 'rotation', sdkLanguage: 'go', scopes: ['contract:read'] }),
+        });
+        expect(denied.status).toBe(400);
+        expect(await denied.json()).toMatchObject({
+          error: key.length < 8 ? 'MISSING_IDEMPOTENCY_KEY' : 'INVALID_IDEMPOTENCY_KEY',
+        });
+      }
+    }
+    expect(await (await app.request(path, { headers })).json()).toMatchObject({ items: [] });
     const response = await create({});
     expect(response.status).toBe(201);
     const {
@@ -128,7 +143,6 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
       issuedKey: first,
     } = await response.json();
     bucket = sdkGrantBucket(tenant, id);
-    const alias = '/api/v2/documenso/frozen-v1-0-openapi-grpc-typed-client-sdks';
     for (const base of [path, alias]) {
       for (const suffix of ['', '/' + id, '/' + id + '/events']) {
         const res = await app.request(base + suffix, { headers });

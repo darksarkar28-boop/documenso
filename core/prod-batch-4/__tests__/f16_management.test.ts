@@ -64,6 +64,11 @@ it('uses the authenticated Studio grant lifecycle and resumable transitions over
     await expect(call('createGrant', { ...input, rateLimitPerMin: 0 })).rejects.toMatchObject({
       code: status.INVALID_ARGUMENT,
     });
+    for (const idempotencyKey of ['1234567', 'inner space', 'x'.repeat(257), 'invalidé']) {
+      await expect(call('createGrant', { ...input, idempotencyKey })).rejects.toMatchObject({
+        code: status.INVALID_ARGUMENT,
+      });
+    }
     const created = await call<{ record: { id: string }; issuedKey: string }>('createGrant', input);
     expect(created.issuedKey).toMatch(/^sdk_/);
     const { id } = created.record;

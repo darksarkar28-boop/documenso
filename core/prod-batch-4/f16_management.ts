@@ -6,6 +6,7 @@ import { createLiveDocumensoAuthGuard } from '../../apps/remix/server/api/prod-a
 import { createLiveF16Route } from '../../apps/remix/server/api/prod-batch-4/f16-mount';
 import { F16_DEDICATED_BASE_PATH } from '../../apps/remix/server/api/prod-batch-4/f16-sdk-api-grants';
 import { postgresTenantPolicy, protectProductionMutations } from '../prod-foundation/tenant-policy';
+import { validGrantIdempotencyKey } from './f16_contract';
 import type { publicGrant } from './f16_sdk_api_grants';
 
 export function header(metadata: Metadata, name: string) {
@@ -104,7 +105,7 @@ export function grantManagement(env: Record<string, string | undefined>) {
         expiresInDays,
         openApiSchemaSha256,
       } = input;
-      if (!idempotencyKey || !/^[\x21-\x7e]{8,256}$/.test(idempotencyKey)) {
+      if (!validGrantIdempotencyKey(idempotencyKey)) {
         return new Response(null, { status: 400 });
       }
       headers.set('idempotency-key', idempotencyKey);
