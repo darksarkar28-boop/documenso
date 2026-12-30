@@ -157,6 +157,16 @@ it('serves the same locked fields over REST, GraphQL and Flight and rejects malf
         ],
       });
       expect(await result.json()).toEqual({ data: { plans: data } });
+      for (const repeated of [
+        'fields{key} copy:fields{value}',
+        'fields{key repeated:key}',
+        'fields{... on Field {key}}',
+      ]) {
+        const amplified = gql.replace('fields{key value score}', repeated);
+        expect(
+          (await route.request(`${path}/graphql?query=${encodeURIComponent(amplified)}`, { headers })).status,
+        ).toBe(400);
+      }
       expect(table.numRows).toBe(1);
       expect(table.getChild('id')?.get(0)).toBe(recordId);
       expect(JSON.parse(table.getChild('fields')?.get(0))).toEqual(data.items[0].fields);

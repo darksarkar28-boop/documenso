@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { prisma } from '@documenso/prisma';
 import { Prisma } from '@prisma/client';
-import { buildSchema, execute, parse, validate } from 'graphql';
+import { buildSchema, execute, parse, type SelectionSetNode, validate } from 'graphql';
 import { z } from 'zod';
 import { canReadFormulaPair } from '../prod-foundation/envelope-binding';
 import type { ProdPrincipal } from '../prod-foundation/prod_auth_guard';
@@ -32,7 +32,13 @@ const validKey = (value: unknown) => typeof value === 'string' && value.length >
 
 // JSONB projections bypass Prisma's type checks. In particular, a string "false"
 // is truthy in JavaScript and must never make a hidden field visible.
-const validProjection = ({ fields, ranks }: Row) =>
+const validProjection = ({ id, status, version, fields, ranks }: Row) =>
+  typeof id === 'string' &&
+  id.length > 0 &&
+  id.length <= 128 &&
+  ['PLANNED', 'EVALUATED', 'LOCKED', 'ARCHIVED'].includes(status) &&
+  Number.isSafeInteger(version) &&
+  version > 0 &&
   Array.isArray(fields) &&
   fields.length <= 64 &&
   fields.every(
@@ -198,7 +204,8 @@ export async function queryPlans(input: unknown, { principal, secret, policy }: 
     await tx.$executeRaw`SET LOCAL max_parallel_workers_per_gather=0`;
     await tx.$executeRaw`SET LOCAL statement_timeout='3s'`;
     return tx.$queryRaw<Row[]>`
-   SELECT id,status,version,
+   SELECT CASE WHEN octet_length(id)<=128 THEN id END AS id,
+     CASE WHEN octet_length(status)<=16 THEN status END AS status,version,
      CASE WHEN octet_length((payload_json->'evaluatedFields')::text) <= 65536
        THEN payload_json->'evaluatedFields' END AS fields,
      CASE WHEN octet_length((payload_json->'reciprocalRankScores')::text) <= 65536
@@ -207,7 +214,7 @@ export async function queryPlans(input: unknown, { principal, secret, policy }: 
    WHERE tenant_id=${principal.tenantId} AND deleted_at IS NULL
    AND payload_json->>'documentId'=${documentId} AND payload_json->>'templateId'=${templateId}
    AND id>${last} ${status ? Prisma.sql`AND status=${status}` : Prisma.empty}
-   ORDER BY id ASC LIMIT ${limit + 1}`;
+   ORDER BY documenso_core_f06_state_f06.id ASC LIMIT ${limit + 1}`;
   });
   // Cap the data crossing the database boundary before building Maps or Arrow
   // frames. Never return a partial page for a corrupt or oversized projection.
@@ -235,6 +242,22 @@ const schema = buildSchema(`
  type Page {items:[Plan!]!,next:String}
  type Query {plans(documentId:ID!,templateId:ID!,status:String,limit:Int,after:String):Page!}
 `);
+// Nested aliases can multiply one page of 3,200 fields many times before
+// serialization. Budget the selections before resolving any database rows.
+function boundedSelection(set: SelectionSetNode): boolean {
+  const names = new Set<string>();
+  for (const field of set.selections) {
+    if (field.kind !== 'Field' || names.has(field.name.value) || (field.alias?.value.length ?? 0) > 64) {
+      return false;
+    }
+    names.add(field.name.value);
+    if (field.selectionSet && !boundedSelection(field.selectionSet)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function graphqlPlans(source: string, context: Context) {
   if (!source || source.length > 4096) {
     throw new QueryError(400);
@@ -253,6 +276,7 @@ export async function graphqlPlans(source: string, context: Context) {
     op.selectionSet.selections.length !== 1 ||
     op.selectionSet.selections[0].kind !== 'Field' ||
     op.selectionSet.selections[0].name.value !== 'plans' ||
+    !boundedSelection(op.selectionSet) ||
     validate(schema, doc).length
   ) {
     throw new QueryError(400);

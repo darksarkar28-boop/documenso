@@ -84,7 +84,9 @@ async function run() {
       after = page.next;
     }
     const p95 = times.sort((a, b) => a - b)[Math.ceil(times.length * 0.95) - 1];
-    const rss = process.resourceUsage().maxRSS / 1024;
+    // Import only after Prisma has been pinned to this private temporary table.
+    const { verifyFormulaTransports } = await import('./verify-formula-transports');
+    const transportP95 = await verifyFormulaTransports(input, principal, context.secret);
     const sort = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL work_mem='8MB'`;
       await tx.$executeRaw`SET LOCAL max_parallel_workers_per_gather=0`;
@@ -95,18 +97,25 @@ async function run() {
       SET payload_json=jsonb_set(payload_json,'{evaluatedFields}',jsonb_build_array(repeat('x',65537)))
       WHERE id='00001000'`;
     await assert.rejects(queryPlans(input, context), { status: 503 });
+    const rss = process.resourceUsage().maxRSS / 1024;
     const summary =
       'F06 query service on 10M rows. P95 ' +
       p95.toFixed(2) +
       ' ms across 64 signed-cursor pages of 50 rows. Node high-water RSS ' +
       rss.toFixed(1) +
-      ' MiB. Separate 8 MiB sort spilled to disk. Oversized projection rejected.';
+      ' MiB. Separate 8 MiB sort spilled to disk. Oversized projection rejected. ' +
+      'P95 for 32 authenticated pages each over REST, GraphQL and Flight in ms: ' +
+      transportP95.map((value) => value.toFixed(2)).join(', ');
     console.log(summary);
     if (env.GITHUB_STEP_SUMMARY) {
       appendFileSync(env.GITHUB_STEP_SUMMARY, summary + '\n');
     }
     assert(p95 < 120);
     assert(rss < 512);
+    assert(rss * 1024 * 1024 < 512_000_000);
+    for (const latency of transportP95) {
+      assert(latency < 120, summary);
+    }
   } finally {
     await admin.cleanup();
     await prisma.$disconnect();
