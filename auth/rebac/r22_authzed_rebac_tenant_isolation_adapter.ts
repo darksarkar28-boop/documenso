@@ -63,11 +63,46 @@ type Check = {
   subjectType: string;
   subjectId: string;
 };
+type Circuit = { failures: number[]; retryAt: number; probing: boolean };
+const circuits = new Map<string, Circuit>();
+const windowMs = 30000;
+const cooldownMs = 15000;
+const maxCircuits = 4096;
+
+async function recoverGateway(url: URL, circuit: Circuit, now: () => number, deadline: AbortSignal) {
+  if (circuit.probing || now() < circuit.retryAt) {
+    return false;
+  }
+  circuit.probing = true;
+  try {
+    const response = await fetch(new URL('/healthz', url), {
+      signal: AbortSignal.any([deadline, AbortSignal.timeout(1500)]),
+      redirect: 'error',
+      cache: 'no-store',
+    });
+    await response.body?.cancel();
+    if (!response.ok) {
+      return false;
+    }
+    circuit.failures = [];
+    circuit.retryAt = 0;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    circuit.probing = false;
+    if (circuit.retryAt) {
+      circuit.retryAt = now() + cooldownMs;
+    }
+  }
+}
+
 export const checkSpicePermission = async (
   { tenantId, namespace, objectId, relation, subjectType, subjectId }: Check,
   env: SpiceEnvironment,
   signingSecret = env.DOCUMENSO_PROD_SIGNING_SECRET,
   minimumToken?: string,
+  now: () => number = Date.now,
 ) => {
   const unavailable = { status: 503 as const, body: { allowed: false, reason: 'PROVIDER_UNAVAILABLE' } };
   const secret = env.DOCUMENSO_SPICEDB_TOKEN;
@@ -87,6 +122,33 @@ export const checkSpicePermission = async (
       return unavailable;
     }
     const deadline = AbortSignal.timeout(5000);
+    const key = computePayloadHash({ tenantId, origin: url.origin });
+    const circuit = circuits.get(key);
+    if (circuit?.retryAt && !(await recoverGateway(url, circuit, now, deadline))) {
+      return unavailable;
+    }
+    // Count failed logical calls, not individual retries or access denials.
+    const failed = () => {
+      const time = now();
+      const current = circuits.get(key) ?? { failures: [], retryAt: 0, probing: false };
+      if (current.retryAt) {
+        return unavailable;
+      }
+      current.failures = current.failures.filter((at) => at > time - windowMs);
+      current.failures.push(time);
+      if (current.failures.length >= 5) {
+        current.retryAt = time + cooldownMs;
+      }
+      circuits.delete(key);
+      if (circuits.size >= maxCircuits) {
+        const oldest = circuits.keys().next().value;
+        if (oldest !== undefined) {
+          circuits.delete(oldest);
+        }
+      }
+      circuits.set(key, current);
+      return unavailable;
+    };
     const send = () =>
       fetch(new URL('/v1/permissions/check', url), {
         method: 'POST',
@@ -103,25 +165,36 @@ export const checkSpicePermission = async (
           subject: { object: spiceObject(tenantId, subjectType, subjectId) },
         }),
       });
-    let response = await send();
-    for (let retry = 0; retry < 3 && (response.status === 429 || response.status >= 500); retry++) {
-      const delay = response.headers.get('retry-after');
-      if (delay !== null && delay !== '0') {
-        break;
+    try {
+      let response = await send();
+      for (let retry = 0; retry < 3 && (response.status === 429 || response.status >= 500); retry++) {
+        const delay = response.headers.get('retry-after');
+        if (delay !== null && delay !== '0') {
+          break;
+        }
+        await response.body?.cancel();
+        await backoff(10 * 2 ** retry + Math.floor(Math.random() * 10), undefined, { signal: deadline });
+        response = await send();
       }
-      await response.body?.cancel();
-      await backoff(10 * 2 ** retry + Math.floor(Math.random() * 10), undefined, { signal: deadline });
-      response = await send();
+      if (response.status === 429 || response.status >= 500) {
+        await response.body?.cancel();
+        return failed();
+      }
+      const result = await readDecision(response).catch(() => null);
+      if (!result) {
+        return unavailable;
+      }
+      return {
+        status: 200 as const,
+        body: {
+          allowed: result.permissionship === 'PERMISSIONSHIP_HAS_PERMISSION',
+          reason: result.permissionship,
+          checkedAt: result.checkedAt.token,
+        },
+      };
+    } catch {
+      return failed();
     }
-    const result = await readDecision(response);
-    return {
-      status: 200 as const,
-      body: {
-        allowed: result.permissionship === 'PERMISSIONSHIP_HAS_PERMISSION',
-        reason: result.permissionship,
-        checkedAt: result.checkedAt.token,
-      },
-    };
   } catch {
     return unavailable;
   }

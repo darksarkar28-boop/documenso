@@ -17,3 +17,7 @@ For organisations enabled by both `DOCUMENSO_PROD_FEATURES=R33-F09` and `DOCUMEN
 Document and template updates, owner document cancellation or deletion and template deletion require local permission plus a fully consistent editor check. A conditional decision, denial, missing credential or provider outage prevents the write. The final database predicate verifies the same tenant and resource again. A recipient hiding a document from their own view keeps the separate local visibility rules. Organisations outside the rollout keep local authorization.
 
 Permission checks allow 1.5 seconds per attempt and five seconds total. A 429 or 5xx permits at most three retries with jitter and the original consistency requirement. A nonzero Retry-After stops the check immediately. Unavailable providers never authorize a write. Before returning an allow, the service rechecks local membership and resource access plus the policy status, version and audit checksum.
+
+### Permission gateway recovery
+
+Expose an unauthenticated, non-redirecting GET `/healthz` on the configured SpiceDB gateway origin. Five failed transport calls (including exhausted 429 or 5xx responses) within 30 seconds open a per-process circuit for that tenant and gateway. Retries count once. A degraded gateway fails closed. After 15 seconds one request can probe without credentials. A successful 2xx probe permits a fresh permission check. Only that decision can authorize the write. A failed probe extends the cooldown by 15 seconds. The process retains at most 4,096 circuits.

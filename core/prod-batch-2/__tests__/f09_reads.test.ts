@@ -6,6 +6,7 @@ import { Hono } from 'hono';
 import { expect, it } from 'vitest';
 import { createLiveDocumensoAuthGuard } from '../../../apps/remix/server/api/prod-auth-guard';
 import { createLiveF09Route } from '../../../apps/remix/server/api/prod-batch-2/f09-mount';
+import { checkSpicePermission } from '../../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
 import { signProdBearerToken } from '../../prod-foundation/prod_auth_guard';
 import { seedStudioAdmin, seedStudioEnvelope } from '../../prod-foundation/studio-fixtures';
 import { postgresTenantPolicy, protectProductionMutations } from '../../prod-foundation/tenant-policy';
@@ -156,3 +157,80 @@ it('binds cached viewer permissions to a live membership, version, subject and Z
     await cleanup();
   }
 }, 20000);
+
+it('opens only the failing tenant and requires a single healthy probe plus a fresh decision', async () => {
+  let clock = 1000;
+  let checks = 0;
+  let healthy = false;
+  const probes: boolean[] = [];
+  const server = createServer((req, res) => {
+    if (req.url === '/healthz') {
+      probes.push(Boolean(req.headers.authorization));
+      res.writeHead(healthy ? 204 : 503).end();
+      return;
+    }
+    checks++;
+    if (!healthy) {
+      res.writeHead(503, { 'Retry-After': '30' }).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(
+      JSON.stringify({
+        permissionship: 'PERMISSIONSHIP_NO_PERMISSION',
+        checkedAt: { token: 'fresh' },
+      }),
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Loopback required');
+    }
+    const env = {
+      DOCUMENSO_SPICEDB_ORIGIN: 'http://127.0.0.1:' + address.port,
+      DOCUMENSO_SPICEDB_TOKEN: randomBytes(32).toString('hex'),
+    };
+    const check = (tenantId = 'tenant-a') =>
+      checkSpicePermission(
+        {
+          tenantId,
+          namespace: 'envelope',
+          objectId: 'doc',
+          subjectType: 'user',
+          subjectId: '7',
+          relation: 'editor',
+        },
+        env,
+        undefined,
+        undefined,
+        () => clock,
+      );
+    await check();
+    clock += 30001;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect((await check()).status).toBe(503);
+    }
+    expect(checks).toBe(6);
+    await check();
+    expect(checks).toBe(6);
+    await check('tenant-b');
+    expect(checks).toBe(7);
+    clock += 15000;
+    expect((await check()).status).toBe(503);
+    expect(probes).toEqual([false]);
+    healthy = true;
+    clock += 14999;
+    expect((await check()).status).toBe(503);
+    clock++;
+    const [fresh, competing] = await Promise.all([check(), check()]);
+    expect(competing.status).toBe(503);
+    expect(fresh).toMatchObject({ status: 200, body: { allowed: false, checkedAt: 'fresh' } });
+    expect(probes).toEqual([false, false]);
+    expect(checks).toBe(8);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
