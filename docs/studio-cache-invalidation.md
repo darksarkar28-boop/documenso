@@ -29,3 +29,13 @@ The 40% reduction gate compares the observed P95 with 60% of the baseline before
 On a miss or an uncached read the server repeats the authorization and revision query after reading the document. Both checks reject fields from a different envelope and signatures attributed to a different recipient. A changed revision, moved team, missing document or revoked administrator invalidates the entire result before serialization. If this happens after streaming starts, the page displays a generic error and a link back to the document list. The loader never substitutes an earlier cached result. Navigating to another document resets the loading boundary.
 
 The mounted Chromium verification renders the same admin stream boundary on the server, hydrates it in Chromium, navigates to a pending document, rejects the read and opens a third document successfully. The fixture controls completion and checks that neither the previous title nor the rejection detail is displayed. This boundary check is separate from full-page and signed HTTP latency measurements.
+
+## Production browser verification
+
+Build the Remix workspace first. Use a migrated, disposable PostgreSQL database with both database URLs on 127.0.0.1. From the repository root run the following command with Playwright Chromium installed. Set LOCAL_CHROME to use an existing Chromium executable.
+
+```sh
+CI=true NODE_ENV=production HOST=127.0.0.1 PORT=38251 NEXT_PUBLIC_WEBAPP_URL=http://127.0.0.1:38251 NEXTAUTH_SECRET="$(openssl rand -hex 32)" node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-admin-navigation.ts --disposable
+```
+
+The script starts the compiled server and signs a fresh admin session. It loads two real document pages, edits the first title in PostgreSQL, returns to the first page, then revokes the session. It requires private responses, updated content, isolation between documents and a sign-in redirect after revocation. This test covers browser behavior. The separate signed HTTP fixture measures latency.
