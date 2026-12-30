@@ -9,7 +9,17 @@ import { signProdBearerToken } from '../../prod-foundation/prod_auth_guard';
 import { seedStudioAdmin, seedStudioEnvelope } from '../../prod-foundation/studio-fixtures';
 import { postgresTenantPolicy, protectProductionMutations } from '../../prod-foundation/tenant-policy';
 
-export async function checkLockedDraft(verify?: (fields: Field[]) => Promise<void>) {
+type QueryFixture = {
+  route: Hono;
+  filters: Record<string, string>;
+  headers: Record<string, string>;
+  recordId: string;
+};
+
+export async function checkLockedDraft(
+  verify?: (fields: Field[]) => Promise<void>,
+  verifyQueries?: (fixture: QueryFixture) => Promise<void>,
+) {
   const tenant = randomUUID();
   const admin = await seedStudioAdmin(tenant);
   const secret = randomBytes(48).toString('hex');
@@ -23,7 +33,8 @@ export async function checkLockedDraft(verify?: (fields: Field[]) => Promise<voi
     '/api/v2/documenso/*',
     protectProductionMutations(createLiveDocumensoAuthGuard(env), postgresTenantPolicy(prisma)),
   );
-  app.route('/api/v2', createLiveF06Route(env));
+  const route = createLiveF06Route(env);
+  app.route('/api/v2', route);
   const token = signProdBearerToken(
     {
       tenantId: tenant,
@@ -133,6 +144,14 @@ export async function checkLockedDraft(verify?: (fields: Field[]) => Promise<voi
       });
       expect(fields).toHaveLength(2);
       await verify(fields);
+    }
+    if (verifyQueries) {
+      await verifyQueries({
+        route,
+        filters: Object.fromEntries(filters),
+        headers,
+        recordId: record.id,
+      });
     }
   } finally {
     await prisma.documensoCoreF06StateF06.deleteMany({ where: { tenant_id: tenant } });

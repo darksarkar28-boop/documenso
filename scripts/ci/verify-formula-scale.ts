@@ -41,7 +41,7 @@ async function run() {
       templateId,
       evaluatedFields: Array.from({ length: 64 }, (_, i) => ({
         key: 'k' + i,
-        value: i,
+        value: i === 0 ? null : i,
         visible: i !== 0,
         operation: 'SUM',
       })),

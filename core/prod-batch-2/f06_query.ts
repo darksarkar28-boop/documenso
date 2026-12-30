@@ -28,6 +28,23 @@ type Row = {
   fields: F06PayloadState['evaluatedFields'];
   ranks: F06PayloadState['reciprocalRankScores'];
 };
+const validKey = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 64;
+
+// JSONB projections bypass Prisma's type checks. In particular, a string "false"
+// is truthy in JavaScript and must never make a hidden field visible.
+const validProjection = ({ fields, ranks }: Row) =>
+  Array.isArray(fields) &&
+  fields.length <= 64 &&
+  fields.every(
+    (field) =>
+      field !== null &&
+      validKey(field.key) &&
+      (field.visible === true ? Number.isFinite(field.value) : field.visible === false && field.value === null),
+  ) &&
+  Array.isArray(ranks) &&
+  ranks.length <= 64 &&
+  ranks.every((rank) => rank !== null && validKey(rank.fieldKey) && Number.isFinite(rank.rrfScore));
+
 type Context = { principal: ProdPrincipal; secret: string; policy?: QueryPolicy };
 export interface QueryPolicy {
   bitmap(principal: ProdPrincipal, ids: string[]): Promise<number>;
@@ -114,11 +131,13 @@ export const queryPolicy = (env: Record<string, string | undefined>): QueryPolic
           timer = setTimeout(() => {
             controller.abort();
             reject(new Error('R22 policy deadline exceeded'));
-          }, 400);
+          }, 300);
         });
         return await Promise.race([request, deadline]);
       } finally {
-        if (timer) clearTimeout(timer);
+        if (timer) {
+          clearTimeout(timer);
+        }
         controller.abort();
       }
     },
@@ -192,12 +211,7 @@ export async function queryPlans(input: unknown, { principal, secret, policy }: 
   });
   // Cap the data crossing the database boundary before building Maps or Arrow
   // frames. Never return a partial page for a corrupt or oversized projection.
-  if (
-    rows.some(
-      (row) =>
-        !Array.isArray(row.fields) || row.fields.length > 64 || !Array.isArray(row.ranks) || row.ranks.length > 64,
-    )
-  ) {
+  if (!rows.every(validProjection)) {
     throw new QueryError(503);
   }
   const items = rows.slice(0, limit).map(({ id, status, version, fields, ranks }) => {

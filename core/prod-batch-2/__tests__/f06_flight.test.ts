@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { prisma } from '@documenso/prisma';
 import {
   type Client,
   type ClientReadableStream,
@@ -8,6 +9,7 @@ import {
   loadPackageDefinition,
   Metadata,
   ServerCredentials,
+  status,
 } from '@grpc/grpc-js';
 import { loadSync } from '@grpc/proto-loader';
 import { tableFromIPC } from 'apache-arrow';
@@ -16,6 +18,7 @@ import { expect, it } from 'vitest';
 import type { ProdPrincipal } from '../../prod-foundation/prod_auth_guard';
 import { protoPath, startFormulaFlight } from '../f06_flight';
 import { queryPolicy } from '../f06_query';
+import { checkLockedDraft } from './locked-draft';
 
 type Frame = { dataHeader: Buffer; dataBody: Buffer; appMetadata: Buffer };
 type Api = new (
@@ -72,6 +75,9 @@ it('fails closed on mismatched policy context', async () => {
       b += part;
     }
     const { actorId, tenantId, ids } = JSON.parse(b);
+    if (tenantId === 'no-headers') {
+      return;
+    }
     if (tenantId === 'stalled') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.write('{');
@@ -100,11 +106,72 @@ it('fails closed on mismatched policy context', async () => {
     for (const tenantId of ['oversize', 'wrong-type']) {
       await expect(provider?.bitmap({ ...principal, tenantId }, ['d', 't'])).rejects.toThrow();
     }
-    const started = performance.now();
-    await expect(provider?.bitmap({ ...principal, tenantId: 'stalled' }, ['d', 't'])).rejects.toThrow();
-    expect(performance.now() - started).toBeLessThan(500);
+    for (const tenantId of ['no-headers', 'stalled']) {
+      const started = performance.now();
+      await expect(provider?.bitmap({ ...principal, tenantId }, ['d', 't'])).rejects.toThrow();
+      expect(performance.now() - started).toBeLessThan(500);
+    }
   } finally {
     service.closeAllConnections();
     service.close();
   }
+});
+
+it('serves the same locked fields over REST, GraphQL and Flight and rejects malformed visibility', async () => {
+  await checkLockedDraft(undefined, async ({ route, filters, headers, recordId }) => {
+    const { server, port } = await startFormulaFlight(route, ServerCredentials.createInsecure(), 0);
+    const ns = loadPackageDefinition(loadSync(protoPath)) as unknown as {
+      arrow: { flight: { protocol: { FlightService: Api } } };
+    };
+    const client = new ns.arrow.flight.protocol.FlightService(`127.0.0.1:${port}`, credentials.createInsecure());
+    const meta = new Metadata();
+    meta.add('authorization', headers.authorization);
+    meta.add('x-tenant-id', headers['x-tenant-id']);
+    const read = async (input: Record<string, string>) => {
+      const parts: Buffer[] = [];
+      const stream = client.doGet({ ticket: Buffer.from(JSON.stringify(input)) }, meta);
+      for await (const item of stream) {
+        const frame = item as Frame;
+        expect(JSON.parse(frame.appMetadata.toString()).next).toBeNull();
+        const prefix = Buffer.alloc(8);
+        prefix.writeInt32LE(-1);
+        prefix.writeInt32LE(frame.dataHeader.length, 4);
+        parts.push(prefix, frame.dataHeader, frame.dataBody);
+      }
+      return tableFromIPC(Buffer.concat(parts));
+    };
+    const path = '/documenso/dynamic-fields';
+    const rest = () => route.request(`${path}/query?${new URLSearchParams(filters)}`, { headers });
+    const gql = `{plans(documentId:"${filters.documentId}",templateId:"${filters.templateId}"){items{id status version fields{key value score}} next}}`;
+    const graph = () => route.request(`${path}/graphql?query=${encodeURIComponent(gql)}`, { headers });
+    try {
+      const [page, result, table] = await Promise.all([rest(), graph(), read(filters)]);
+      const data = await page.json();
+      expect(data.items).toHaveLength(1);
+      expect(data.items[0]).toMatchObject({
+        id: recordId,
+        status: 'LOCKED',
+        fields: [
+          { key: 'sum', value: 12 },
+          { key: 'total', value: 60 },
+        ],
+      });
+      expect(await result.json()).toEqual({ data: { plans: data } });
+      expect(table.numRows).toBe(1);
+      expect(table.getChild('id')?.get(0)).toBe(recordId);
+      expect(JSON.parse(table.getChild('fields')?.get(0))).toEqual(data.items[0].fields);
+      await expect(read({ ...filters, after: 'bad' })).rejects.toMatchObject({ code: status.INVALID_ARGUMENT });
+      await expect(read({ ...filters, documentId: 'other' })).rejects.toMatchObject({ code: status.PERMISSION_DENIED });
+
+      await prisma.$executeRaw`UPDATE documenso_core_f06_state_f06
+        SET payload_json=jsonb_set(payload_json,'{evaluatedFields,0,visible}','"false"'::jsonb)
+        WHERE id=${recordId} AND tenant_id=${headers['x-tenant-id']}`;
+      expect((await rest()).status).toBe(503);
+      expect((await graph()).status).toBe(503);
+      await expect(read(filters)).rejects.toMatchObject({ code: status.UNAVAILABLE });
+    } finally {
+      client.close();
+      server.forceShutdown();
+    }
+  });
 });
