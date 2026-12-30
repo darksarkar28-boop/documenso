@@ -193,3 +193,70 @@ it('serves the same locked fields over REST, GraphQL and Flight and rejects malf
     }
   });
 });
+
+it('intersects live sender and policy grants even when the sender is revoked during a retry', async () => {
+  const token = randomBytes(32).toString('hex');
+  let mode: 'allow' | 'partial' | 'down' | 'revoke' = 'allow';
+  let attempts = 0;
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const part of req) {
+      body += part;
+    }
+    const { actorId, tenantId, ids } = JSON.parse(body);
+    if (req.headers.authorization !== 'Bearer ' + token) {
+      res.writeHead(401).end();
+      return;
+    }
+    attempts++;
+    if (mode === 'down' || (mode === 'revoke' && attempts === 1)) {
+      res.writeHead(attempts === 1 ? 429 : 503).end();
+      return;
+    }
+    if (mode === 'revoke') {
+      await prisma.user.update({
+        where: {
+          id: Number(actorId),
+        },
+        data: {
+          disabled: true,
+        },
+      });
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ actorId, tenantId, ids, bitmap: mode === 'partial' ? 1 : 3 }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Missing policy service');
+    }
+    await checkLockedDraft(
+      undefined,
+      async ({ route, filters, headers }) => {
+        const read = () =>
+          route.request('/documenso/dynamic-fields/query?' + new URLSearchParams(filters), { headers });
+        mode = 'partial';
+        attempts = 0;
+        expect((await read()).status).toBe(404);
+        expect(attempts).toBe(1);
+        mode = 'down';
+        attempts = 0;
+        expect((await read()).status).toBe(503);
+        expect(attempts).toBe(4);
+        mode = 'revoke';
+        attempts = 0;
+        expect((await read()).status).toBe(404);
+        expect(attempts).toBe(2);
+        expect((await read()).status).toBe(404);
+        expect(attempts).toBe(2);
+      },
+      { url: 'http://127.0.0.1:' + address.port, token },
+    );
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});

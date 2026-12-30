@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { setTimeout as backoff } from 'node:timers/promises';
 import { prisma } from '@documenso/prisma';
 import { Prisma } from '@prisma/client';
 import { buildSchema, execute, parse, type SelectionSetNode, validate } from 'graphql';
@@ -119,13 +120,25 @@ export const queryPolicy = (env: Record<string, string | undefined>): QueryPolic
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const request = (async () => {
-          const res = await fetch(url, {
-            method: 'POST',
-            redirect: 'error',
-            headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-            body: JSON.stringify({ tenantId, actorId, ids, permission: 'read' }),
-            signal: controller.signal,
-          });
+          const body = JSON.stringify({ tenantId, actorId, ids, permission: 'read' });
+          const send = () =>
+            fetch(url, {
+              method: 'POST',
+              redirect: 'error',
+              headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+              body,
+              signal: controller.signal,
+            });
+          let res = await send();
+          for (let retry = 0; retry < 3 && (res.status === 429 || res.status >= 500); retry++) {
+            const delay = res.headers.get('retry-after');
+            if (delay !== null && delay !== '0') {
+              break;
+            }
+            await res.body?.cancel();
+            await backoff(5 * 2 ** retry + Math.floor(Math.random() * 5), undefined, { signal: controller.signal });
+            res = await send();
+          }
           const reply = z
             .object({
               tenantId: z.literal(tenantId),
@@ -197,7 +210,9 @@ export async function queryPlans(input: unknown, { principal, secret, policy }: 
         throw new QueryError(503);
       })
     : 3;
-  if ((scope & 3) !== 3) {
+  // A membership can disappear during a remote decision or a retry.
+  // Never let a late allow override a local revocation.
+  if (scope !== 3 || (policy && !(await canReadFormulaPair(principal, documentId, templateId)))) {
     throw new QueryError(404);
   }
   const rows = await prisma.$transaction(async (tx) => {

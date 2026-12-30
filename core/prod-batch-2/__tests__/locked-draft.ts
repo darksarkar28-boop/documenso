@@ -19,11 +19,14 @@ type QueryFixture = {
 export async function checkLockedDraft(
   verify?: (fields: Field[]) => Promise<void>,
   verifyQueries?: (fixture: QueryFixture) => Promise<void>,
+  policy?: { url: string; token: string },
 ) {
   const tenant = randomUUID();
   const admin = await seedStudioAdmin(tenant);
   const secret = randomBytes(48).toString('hex');
   const env = {
+    DOCUMENSO_F06_POLICY_URL: policy?.url,
+    DOCUMENSO_F06_POLICY_TOKEN: policy?.token,
     DOCUMENSO_PROD_SIGNING_SECRET: secret,
     DOCUMENSO_PROD_FEATURES: 'R33-F06',
     DOCUMENSO_PROD_TENANTS_R33_F06: tenant,
