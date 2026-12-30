@@ -65,6 +65,7 @@ async function run() {
       { n: number }[]
     >`SELECT count(*)::integer AS n FROM pg_temp.documenso_core_f06_state_f06`;
     assert.equal(count.n, 10000000);
+    const [backend] = await prisma.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
     const times: number[] = [];
     let after: string | undefined;
     let last = '';
@@ -87,6 +88,11 @@ async function run() {
     // Import only after Prisma has been pinned to this private temporary table.
     const { verifyFormulaTransports } = await import('./verify-formula-transports');
     const transportP95 = await verifyFormulaTransports(input, principal, context.secret);
+    const concurrent = await Promise.all(Array.from({ length: 4 }, () => queryPlans(input, context)));
+    for (const page of concurrent) {
+      assert.equal(page.items.length, 50);
+      assert.deepEqual(page, concurrent[0]);
+    }
     const sort = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL work_mem='8MB'`;
       await tx.$executeRaw`SET LOCAL max_parallel_workers_per_gather=0`;
@@ -97,19 +103,33 @@ async function run() {
       SET payload_json=jsonb_set(payload_json,'{evaluatedFields}',jsonb_build_array(repeat('x',65537)))
       WHERE id='00001000'`;
     await assert.rejects(queryPlans(input, context), { status: 503 });
-    const rss = process.resourceUsage().maxRSS / 1024;
+    // On the disposable Linux instance /proc/self belongs to the actual
+    // PostgreSQL backend even when Docker uses a separate PID namespace.
+    const [peak] = await prisma.$queryRaw<{ pid: number; kib: number | null }[]>`
+      SELECT pg_backend_pid() AS pid,
+        substring(pg_read_file('/proc/self/status',0,65536) FROM 'VmHWM:[[:blank:]]*([0-9]+)[[:blank:]]+kB')::int AS kib`;
+    assert.equal(peak.pid, backend.pid, 'The temporary fixture must stay on one PostgreSQL backend');
+    assert(peak.kib && peak.kib > 0, 'PostgreSQL VmHWM must be available');
+    const nodeKiB = process.resourceUsage().maxRSS;
+    const rss = nodeKiB / 1024;
+    const combinedBytes = (nodeKiB + peak.kib) * 1024;
     const summary =
       'F06 query service on 10M rows. P95 ' +
       p95.toFixed(2) +
       ' ms across 64 signed-cursor pages of 50 rows. Node high-water RSS ' +
       rss.toFixed(1) +
-      ' MiB. Separate 8 MiB sort spilled to disk. Oversized projection rejected. ' +
+      ' MiB. PostgreSQL backend high-water RSS ' +
+      (peak.kib / 1024).toFixed(1) +
+      ' MiB. Combined high-water bound ' +
+      combinedBytes +
+      ' bytes including four outstanding callers. Separate 8 MiB sort spilled to disk. Oversized projection rejected. ' +
       'P95 for 32 authenticated pages each over REST, GraphQL and Flight in ms: ' +
       transportP95.map((value) => value.toFixed(2)).join(', ');
     console.log(summary);
     if (env.GITHUB_STEP_SUMMARY) {
       appendFileSync(env.GITHUB_STEP_SUMMARY, summary + '\n');
     }
+    assert(combinedBytes < 512_000_000, summary);
     assert(p95 < 120);
     assert(rss < 512);
     assert(rss * 1024 * 1024 < 512_000_000);

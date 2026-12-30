@@ -198,18 +198,23 @@ export async function queryPlans(input: unknown, { principal, secret, policy }: 
   }
   const rows = await prisma.$transaction(async (tx) => {
     // A single index scan with no parallel workers and small spillable work areas.
-    await tx.$executeRaw`SET LOCAL work_mem='8MB'`;
-    await tx.$executeRaw`SET LOCAL hash_mem_multiplier=1`;
-    await tx.$executeRaw`SET LOCAL jit=off`;
-    await tx.$executeRaw`SET LOCAL max_parallel_workers_per_gather=0`;
-    await tx.$executeRaw`SET LOCAL statement_timeout='3s'`;
+    await tx.$queryRaw`SELECT
+      set_config('work_mem','8MB',true),
+      set_config('hash_mem_multiplier','1',true),
+      set_config('jit','off',true),
+      set_config('max_parallel_workers_per_gather','0',true),
+      set_config('statement_timeout','3s',true)`;
     return tx.$queryRaw<Row[]>`
    SELECT CASE WHEN octet_length(id)<=128 THEN id END AS id,
      CASE WHEN octet_length(status)<=16 THEN status END AS status,version,
-     CASE WHEN octet_length((payload_json->'evaluatedFields')::text) <= 65536
-       THEN payload_json->'evaluatedFields' END AS fields,
-     CASE WHEN octet_length((payload_json->'reciprocalRankScores')::text) <= 65536
-       THEN payload_json->'reciprocalRankScores' END AS ranks
+     CASE WHEN jsonb_typeof(payload_json->'evaluatedFields')='array' THEN
+       CASE WHEN jsonb_array_length(payload_json->'evaluatedFields') <= 64 THEN
+         CASE WHEN octet_length((payload_json->'evaluatedFields')::text) <= 65536
+           THEN payload_json->'evaluatedFields' END END END AS fields,
+     CASE WHEN jsonb_typeof(payload_json->'reciprocalRankScores')='array' THEN
+       CASE WHEN jsonb_array_length(payload_json->'reciprocalRankScores') <= 64 THEN
+         CASE WHEN octet_length((payload_json->'reciprocalRankScores')::text) <= 65536
+           THEN payload_json->'reciprocalRankScores' END END END AS ranks
    FROM documenso_core_f06_state_f06
    WHERE tenant_id=${principal.tenantId} AND deleted_at IS NULL
    AND payload_json->>'documentId'=${documentId} AND payload_json->>'templateId'=${templateId}
