@@ -40,6 +40,10 @@ fi
 mvn -q -f "$out/java/pom.xml" -DskipTests package
 test -f "$out/java/target"/openapi-java-client-*.jar
 PYTHONPYCACHEPREFIX="$RUNNER_TEMP/python-cache" python3 -m compileall -q "$out/python"
+# Compile the generated packages, rather than only checking formatting.  This
+# catches missing imports and generator/runtime incompatibilities before a
+# client is published or downloaded by an integrator.
+(cd "$out/go" && GOPROXY=off go build ./...)
 find "$out/go" -name '*.go' -exec gofmt -l {} + >/dev/null
 cat >"$RUNNER_TEMP/client-check.json" <<'JSON'
 {
