@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import { createLiveDocumensoAuthGuard } from '../../apps/remix/server/api/prod-auth-guard';
 import { createLiveF16Route } from '../../apps/remix/server/api/prod-batch-4/f16-mount';
 import { F16_DEDICATED_BASE_PATH } from '../../apps/remix/server/api/prod-batch-4/f16-sdk-api-grants';
+import { readGrantTransition } from '../../sdk/v1/grant-transition';
 import { postgresTenantPolicy, protectProductionMutations } from '../prod-foundation/tenant-policy';
 import { validGrantIdempotencyKey } from './f16_contract';
 import type { publicGrant } from './f16_sdk_api_grants';
@@ -182,22 +183,32 @@ export function grantManagement(env: Record<string, string | undefined>) {
         return;
       }
       reader = response.body.getReader();
-      const decoder = new TextDecoder();
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      let cursor = call.request.afterVersion ?? 0;
       let pending = '';
       while (!call.cancelled) {
         const chunk = await reader.read();
         if (chunk.done) {
+          if ((pending + decoder.decode()).trim()) {
+            throw new Error('Incomplete grant transition');
+          }
           break;
         }
         pending += decoder.decode(chunk.value, { stream: true });
         const frames = pending.split(/\r?\n\r?\n/);
         pending = frames.pop() ?? '';
+        if (pending.length > 8192) {
+          throw new Error('Oversized grant transition');
+        }
         for (const frame of frames) {
-          const data = frame.split(/\r?\n/).find((line) => line.startsWith('data:'));
-          if (!data || call.cancelled) {
+          if (call.cancelled) {
+            return;
+          }
+          const event = readGrantTransition(frame, call.request.id ?? '', cursor);
+          if (!event) {
             continue;
           }
-          const event = JSON.parse(data.slice(5));
+          cursor = event.version;
           if (!call.write(event)) {
             await once(call, 'drain', { signal: controller.signal });
           }

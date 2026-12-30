@@ -15,6 +15,7 @@ import { SDK_SCHEMA_SHA256, SDK_VERSION } from '../../core/prod-batch-4/f16_cont
 import { computeFrozenContractFingerprint } from '../../core/prod-batch-4/f16_sdk_api_grants';
 import { signProdBearerToken } from '../../core/prod-foundation/prod_auth_guard';
 import { postgresTenantPolicy, protectProductionMutations } from '../../core/prod-foundation/tenant-policy';
+import { readGrantTransition } from '../../sdk/v1/grant-transition';
 
 async function run() {
   assert(process.argv.includes('--disposable'));
@@ -146,6 +147,8 @@ async function run() {
       }
       assert.match(content, /^id: 2$/m);
       assert.match(content, /"status":"ACTIVE"/);
+      const event = readGrantTransition(content.split('\n\n')[0], id, 1);
+      assert(event && event.id === id && event.version === 2 && event.status === 'ACTIVE');
     } finally {
       await reader.cancel();
     }

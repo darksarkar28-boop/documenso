@@ -6,6 +6,7 @@ import { prisma } from '@documenso/prisma';
 import { type ClientReadableStream, Metadata, type ServiceError, status } from '@grpc/grpc-js';
 import { expect, it } from 'vitest';
 import { sdkGrantBucket } from '../../../apps/remix/server/api/prod-batch-4/f16-mount';
+import { readGrantTransition } from '../../../sdk/v1/grant-transition';
 import { signProdBearerToken } from '../../prod-foundation/prod_auth_guard';
 import { discoveryClient } from './discovery-client';
 
@@ -152,3 +153,25 @@ it('uses the authenticated Studio grant lifecycle and resumable transitions over
     await prisma.$executeRaw`DELETE FROM documenso_prod_tenant_limits WHERE tenant_id IN (${tenant}, ${other}, ${bucket})`;
   }
 }, 20000);
+
+it('rejects cross-grant, noncontiguous, ambiguous or private transition frames', () => {
+  const event = { id: 'grant-a', feature: 'R33-F16', version: 2, status: 'ACTIVE', auditChecksum: 'a'.repeat(64) };
+  const frame = (changes = {}) => 'event: transition\nid: 2\ndata: ' + JSON.stringify({ ...event, ...changes });
+  const read = (value: string) => readGrantTransition(value, 'grant-a', 1);
+  expect(read(': keep-alive')).toBeNull();
+  expect(read(frame())).toMatchObject({ version: 2, id: event.id });
+  for (const value of [
+    frame({ id: 'grant-b' }),
+    frame({ version: 3 }),
+    frame({ auditChecksum: '' }),
+    frame({ issuedKey: 'private' }),
+    frame({ feature: 'R33-F09' }),
+    frame({ status: 'INVALID' }),
+    frame().replace('id: 2', 'id: 1'),
+    frame() + '\ndata: {}',
+    frame() + '\nid: 2',
+    ':'.repeat(8193),
+  ]) {
+    expect(() => read(value)).toThrow();
+  }
+});
