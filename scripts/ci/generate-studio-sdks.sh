@@ -38,7 +38,42 @@ if ! command -v mvn >/dev/null; then
   exit 1
 fi
 mvn -q -f "$out/java/pom.xml" -DskipTests package
-test -f "$out/java/target"/openapi-java-client-*.jar
+java_jar=$(find "$out/java/target" -maxdepth 1 -type f -name 'openapi-java-client-*.jar' -print -quit)
+test -n "$java_jar"
+
+# Load and instantiate every generated Java API class with the same runtime
+# dependencies used by the compiled artifact.  Compilation alone misses
+# missing runtime classes and constructor wiring errors that only surface when
+# an integrator first creates a client.
+java_cp="$RUNNER_TEMP/generated-java-classpath"
+mvn -q -f "$out/java/pom.xml" dependency:build-classpath -Dmdep.outputFile="$java_cp"
+api_class=$(find "$out/java/src/main/java" -type f -name '*Api.java' -print -quit \
+  | sed -E 's#^.*/src/main/java/##; s#/#.#g; s#\.java$##')
+test -n "$api_class"
+cat >"$out/JavaClientSmoke.java" <<'JAVA'
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Modifier;
+
+public final class JavaClientSmoke {
+  public static void main(String[] args) throws Exception {
+    Class<?> api = Class.forName(args[0]);
+    Class<?> client = Class.forName(api.getPackageName().replace(".api", ".client") + ".ApiClient");
+    Object clientInstance = client.getConstructor().newInstance();
+    boolean instantiated = false;
+    for (Constructor<?> constructor : api.getConstructors()) {
+      if (Modifier.isPublic(constructor.getModifiers()) && constructor.getParameterCount() == 1
+          && constructor.getParameterTypes()[0].isAssignableFrom(client)) {
+        constructor.newInstance(clientInstance);
+        instantiated = true;
+        break;
+      }
+    }
+    if (!instantiated) throw new IllegalStateException("Generated Java API has no ApiClient constructor: " + api.getName());
+  }
+}
+JAVA
+javac -cp "$java_jar:$(cat "$java_cp")" -d "$out/java-smoke" "$out/JavaClientSmoke.java"
+java -cp "$out/java-smoke:$java_jar:$(cat "$java_cp")" JavaClientSmoke "$api_class"
 PYTHONPYCACHEPREFIX="$RUNNER_TEMP/python-cache" python3 -m compileall -q "$out/python"
 # Compile the generated packages, rather than only checking formatting.  This
 # catches missing imports and generator/runtime incompatibilities before a
