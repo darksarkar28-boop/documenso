@@ -179,6 +179,14 @@ it('serves the same locked fields over REST, GraphQL and Flight and rejects malf
       expect((await rest()).status).toBe(503);
       expect((await graph()).status).toBe(503);
       await expect(read(filters)).rejects.toMatchObject({ code: status.UNAVAILABLE });
+      // A rejected SQL projection is NULL, never a valid empty score list.
+      await prisma.$executeRaw`UPDATE documenso_core_f06_state_f06
+        SET payload_json=jsonb_set(jsonb_set(payload_json,'{evaluatedFields,0,visible}','true'::jsonb),
+          '{reciprocalRankScores}',jsonb_build_object('invalid',true))
+        WHERE id=${recordId} AND tenant_id=${headers['x-tenant-id']}`;
+      expect((await rest()).status).toBe(503);
+      expect((await graph()).status).toBe(503);
+      await expect(read(filters)).rejects.toMatchObject({ code: status.UNAVAILABLE });
     } finally {
       client.close();
       server.forceShutdown();

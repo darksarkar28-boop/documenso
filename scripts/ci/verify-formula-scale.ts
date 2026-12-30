@@ -47,6 +47,10 @@ async function run() {
       })),
       reciprocalRankScores: Array.from({ length: 64 }, (_, i) => ({ fieldKey: 'k' + i, rrfScore: i / 64 })),
     });
+    // The same backend builds both indexes and serves every page. Keep
+    // fixture creation within the measured memory budget as well.
+    await prisma.$executeRaw`SET maintenance_work_mem='12MB'`;
+    await prisma.$executeRaw`SET temp_buffers='4MB'`;
     await prisma.$executeRaw`CREATE TEMP TABLE documenso_core_f06_state_f06
       (id text,tenant_id text,status text,version int,deleted_at timestamp,payload_json jsonb)`;
     console.log('Loading 10,000,000 formula search rows into the private temporary table');

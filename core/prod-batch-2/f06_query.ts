@@ -28,6 +28,10 @@ type Row = {
   fields: F06PayloadState['evaluatedFields'];
   ranks: F06PayloadState['reciprocalRankScores'];
 };
+type Projection = Omit<Row, 'fields' | 'ranks'> & {
+  fields: string | null;
+  ranks: string | null;
+};
 const validKey = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 64;
 
 // JSONB projections bypass Prisma's type checks. In particular, a string "false"
@@ -204,31 +208,49 @@ export async function queryPlans(input: unknown, { principal, secret, policy }: 
       set_config('jit','off',true),
       set_config('max_parallel_workers_per_gather','0',true),
       set_config('statement_timeout','3s',true)`;
-    return tx.$queryRaw<Row[]>`
+    return tx.$queryRaw<Projection[]>`
    SELECT CASE WHEN octet_length(id)<=128 THEN id END AS id,
      CASE WHEN octet_length(status)<=16 THEN status END AS status,version,
      CASE WHEN jsonb_typeof(payload_json->'evaluatedFields')='array' THEN
        CASE WHEN jsonb_array_length(payload_json->'evaluatedFields') <= 64 THEN
          CASE WHEN octet_length((payload_json->'evaluatedFields')::text) <= 65536
-           THEN payload_json->'evaluatedFields' END END END AS fields,
+           THEN (payload_json->'evaluatedFields')::text END END END AS fields,
      CASE WHEN jsonb_typeof(payload_json->'reciprocalRankScores')='array' THEN
        CASE WHEN jsonb_array_length(payload_json->'reciprocalRankScores') <= 64 THEN
          CASE WHEN octet_length((payload_json->'reciprocalRankScores')::text) <= 65536
-           THEN payload_json->'reciprocalRankScores' END END END AS ranks
+           THEN (payload_json->'reciprocalRankScores')::text END END END AS ranks
    FROM documenso_core_f06_state_f06
    WHERE tenant_id=${principal.tenantId} AND deleted_at IS NULL
    AND payload_json->>'documentId'=${documentId} AND payload_json->>'templateId'=${templateId}
    AND id>${last} ${status ? Prisma.sql`AND status=${status}` : Prisma.empty}
    ORDER BY documenso_core_f06_state_f06.id ASC LIMIT ${limit + 1}`;
   });
-  // Cap the data crossing the database boundary before building Maps or Arrow
-  // frames. Never return a partial page for a corrupt or oversized projection.
-  if (!rows.every(validProjection)) {
-    throw new QueryError(503);
-  }
-  const items = rows.slice(0, limit).map(({ id, status, version, fields, ranks }) => {
-    const scores = new Map(ranks.map((x) => [x.fieldKey, x.rrfScore]));
-    return {
+  // Keep bounded projections as text across the Prisma bridge. Decode only
+  // one pair at a time, including the lookahead row, before issuing a cursor.
+  const items = [];
+  for (const { id, status, version, fields: fieldText, ranks: rankText } of rows) {
+    if (typeof fieldText !== 'string' || typeof rankText !== 'string') {
+      throw new QueryError(503);
+    }
+    let fields: Row['fields'];
+    let ranks: Row['ranks'];
+    try {
+      fields = JSON.parse(fieldText);
+      ranks = JSON.parse(rankText);
+    } catch {
+      throw new QueryError(503);
+    }
+    if (!validProjection({ id, status, version, fields, ranks })) {
+      throw new QueryError(503);
+    }
+    if (items.length === limit) {
+      continue;
+    }
+    const scores = new Map<string, number>();
+    for (const rank of ranks) {
+      scores.set(rank.fieldKey, rank.rrfScore);
+    }
+    items.push({
       id,
       status,
       version,
@@ -236,8 +258,8 @@ export async function queryPlans(input: unknown, { principal, secret, policy }: 
         .filter((x) => x.visible)
         .map(({ key, value }) => ({ key, value, score: scores.get(key) ?? 0 }))
         .sort((a, b) => b.score - a.score || a.key.localeCompare(b.key)),
-    };
-  });
+    });
+  }
   const encoded = Buffer.from(items.at(-1)?.id ?? '').toString('base64url');
   return { items, next: rows.length > limit ? encoded + '.' + sign(encoded).toString('base64url') : null };
 }
