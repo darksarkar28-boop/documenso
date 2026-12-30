@@ -177,7 +177,9 @@ export const issueSdkCredential = () => {
   return { value, digest: sha256Hex(value) };
 };
 
-export const checkSdkCredential = (record: FeatureStateRow, key: string, scope: string, now = Date.now()) => {
+export type DiscoveryGrant = Pick<FeatureStateRow, 'id' | 'status' | 'deleted_at' | 'payload_json'>;
+
+export const checkSdkCredential = (record: DiscoveryGrant, key: string, scope: string, now = Date.now()) => {
   const state = record.payload_json as F16PayloadState;
   if (
     !/^sdk_[a-zA-Z0-9_-]{43}$/.test(key) ||

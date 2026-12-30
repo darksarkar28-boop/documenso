@@ -4,6 +4,7 @@ import type { FeatureStateRepository } from '../../../../../core/prod-batch-1/pr
 import {
   checkSdkCredential,
   createF16SdkApiGrantsService,
+  type DiscoveryGrant,
   type F16PayloadState,
   f16CreateSchema,
   f16UpdateSchema,
@@ -20,6 +21,11 @@ export const createF16SdkApiGrantsRoute = (deps: {
   authGuard: ProdAuthGuard;
   repository: FeatureStateRepository;
   isEnabled?: (tenant: string) => boolean;
+  discover?: (
+    tenant: string,
+    id: string,
+    key: string,
+  ) => Promise<(DiscoveryGrant & { remaining: number | null }) | null>;
   admitGrant?: (tenant: string, id: string, capacity: number) => Promise<number | null>;
   getSigningSecret: () => string;
 }): Hono => {
@@ -145,7 +151,11 @@ export const createF16SdkApiGrantsRoute = (deps: {
       if (!tenant || !key || !deps.isEnabled?.(tenant)) {
         return c.json({ error: 'INVALID_GRANT' }, 401);
       }
-      const record = await deps.repository.findByIdForTenant(tenant, c.req.param('id')).catch(() => undefined);
+      const id = c.req.param('id');
+      const record = await (deps.discover
+        ? deps.discover(tenant, id, key)
+        : deps.repository.findByIdForTenant(tenant, id)
+      ).catch(() => undefined);
       if (record === undefined) {
         return c.json({ error: 'GRANT_LOOKUP_UNAVAILABLE' }, 503);
       }
@@ -154,15 +164,13 @@ export const createF16SdkApiGrantsRoute = (deps: {
       }
       const { apiVersion, contractFingerprint, openApiSchemaSha256, rateLimitPerMin } =
         record.payload_json as F16PayloadState;
-      if (
-        !deps.admitGrant ||
-        !Number.isSafeInteger(rateLimitPerMin) ||
-        rateLimitPerMin < 10 ||
-        rateLimitPerMin > 10000
-      ) {
+      if (!Number.isSafeInteger(rateLimitPerMin) || rateLimitPerMin < 10 || rateLimitPerMin > 10000) {
         return c.json({ error: 'GRANT_QUOTA_UNAVAILABLE' }, 503);
       }
-      const remaining = await deps.admitGrant(tenant, record.id, rateLimitPerMin).catch(() => undefined);
+      const remaining =
+        'remaining' in record
+          ? record.remaining
+          : await deps.admitGrant?.(tenant, record.id, rateLimitPerMin).catch(() => undefined);
       if (remaining === undefined) {
         return c.json({ error: 'GRANT_QUOTA_UNAVAILABLE' }, 503);
       }

@@ -38,6 +38,7 @@ verifyStudioFeature(
     expect((await access(key, tenant)).status).toBe(200);
     expect((await access(key, 'unrelated')).status).toBe(401);
     expect((await access(`${key}a`, tenant)).status).toBe(401);
+    expect((await access('sdk_' + randomBytes(32).toString('base64url'), tenant)).status).toBe(401);
     const bucket = sdkGrantBucket(tenant, id);
     const rpc = await discoveryClient({
       DOCUMENSO_PROD_SIGNING_SECRET: randomBytes(48).toString('hex'),
@@ -155,6 +156,37 @@ it('binds the checked-in contract, rotates atomically and permanently revokes bo
       openApiSchemaSha256: SDK_SCHEMA_SHA256,
       contractFingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
+    const replaceValue = async (field: string, value: unknown) => {
+      await prisma.$executeRaw`UPDATE documenso_api_key_grants_f16
+        SET payload_json=jsonb_set(payload_json, ARRAY[${field}::text], ${JSON.stringify(value)}::jsonb)
+        WHERE tenant_id=${tenant} AND id=${id}`;
+    };
+    const saved = await prisma.documensoApiKeyGrantsF16.findFirstOrThrow({
+      where: {
+        tenant_id: tenant,
+        id,
+      },
+    });
+    const original = saved.payload_json as Record<string, unknown>;
+    const remaining = async () => {
+      const [row] = await prisma.$queryRaw<
+        { tokens: number }[]
+      >`SELECT tokens FROM documenso_prod_tenant_limits WHERE tenant_id=${bucket}`;
+      return row.tokens;
+    };
+    const previous = await remaining();
+    for (const [field, value, expected] of [
+      ['expiresAt', '2000-01-01T00:00:00.000Z', 401],
+      ['scopes', ['contract:read', 'undeclared'], 401],
+      ['contractFingerprint', 'unbound', 401],
+      ['rateLimitPerMin', '1000', 503],
+      ['rateLimitPerMin', 10001, 503],
+    ] as const) {
+      await replaceValue(field, value);
+      expect((await access(first)).status).toBe(expected);
+      expect(await remaining()).toBe(previous);
+      await replaceValue(field, original[field]);
+    }
     const update = await change(1, 'ROTATING');
     expect(update.status).toBe(200);
     const rotated = await update.json();
