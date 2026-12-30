@@ -38,8 +38,29 @@ if ! command -v mvn >/dev/null; then
   exit 1
 fi
 mvn -q -f "$out/java/pom.xml" -DskipTests package
-java_jar=$(find "$out/java/target" -maxdepth 1 -type f -name 'openapi-java-client-*.jar' -print -quit)
-test -n "$java_jar"
+# Maven also emits sources, tests and Javadoc archives with this prefix.
+# Check the packaged bytecode and fail closed if selection is ambiguous.
+java_jar=$(python3 - "$out/java/target" <<'PYTHON'
+from pathlib import Path
+import sys
+from zipfile import ZipFile
+
+required = {
+    'org/openapitools/client/ApiClient.class',
+    'org/openapitools/client/api/ContractsApi.class',
+    'org/openapitools/client/api/GrantsApi.class',
+}
+matches = []
+for candidate in Path(sys.argv[1]).glob('openapi-java-client-*.jar'):
+    with ZipFile(candidate) as archive:
+        if required.issubset(archive.namelist()):
+            matches.append(candidate)
+if len(matches) != 1:
+    sys.exit(f'Expected exactly one compiled Java SDK archive, found {len(matches)}')
+print(matches[0])
+PYTHON
+)
+test -s "$java_jar"
 
 # Load and instantiate every generated Java API class with the same runtime
 # dependencies used by the compiled artifact.  Compilation alone misses
@@ -47,9 +68,6 @@ test -n "$java_jar"
 # an integrator first creates a client.
 java_cp="$RUNNER_TEMP/generated-java-classpath"
 mvn -q -f "$out/java/pom.xml" dependency:build-classpath -Dmdep.outputFile="$java_cp"
-api_class=$(find "$out/java/src/main/java" -type f -name '*Api.java' -print -quit \
-  | sed -E 's#^.*/src/main/java/##; s#/#.#g; s#\.java$##')
-test -n "$api_class"
 cat >"$out/JavaClientSmoke.java" <<'JAVA'
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
@@ -73,7 +91,9 @@ public final class JavaClientSmoke {
 }
 JAVA
 javac -cp "$java_jar:$(cat "$java_cp")" -d "$out/java-smoke" "$out/JavaClientSmoke.java"
-java -cp "$out/java-smoke:$java_jar:$(cat "$java_cp")" JavaClientSmoke "$api_class"
+for api_class in org.openapitools.client.api.ContractsApi org.openapitools.client.api.GrantsApi; do
+  java -cp "$out/java-smoke:$java_jar:$(cat "$java_cp")" JavaClientSmoke "$api_class"
+done
 PYTHONPYCACHEPREFIX="$RUNNER_TEMP/python-cache" python3 -m compileall -q "$out/python"
 # Compile the generated packages, rather than only checking formatting.  This
 # catches missing imports and generator/runtime incompatibilities before a
