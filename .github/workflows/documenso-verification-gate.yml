@@ -150,6 +150,11 @@ jobs:
       - name: Verify live admin document revisions and 40 percent P95 savings
         run: node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-document-cache.test.ts
 
+      - name: Check signed admin document HTTP latency and session revocation
+        run: |
+          export NEXTAUTH_SECRET="$(openssl rand -hex 32)"
+          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-admin-http.test.ts
+
       - name: Validate mounted Studio features on disposable PostgreSQL
         env:
           CI: 'true'

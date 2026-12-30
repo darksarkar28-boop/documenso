@@ -1,6 +1,7 @@
 import { deserialize, serialize } from 'node:v8';
 import { AppError, AppErrorCode } from '@documenso/lib/errors/app-error';
 import { prisma } from '@documenso/prisma';
+import { Prisma } from '@prisma/client';
 import { singleflight } from '../prod-batch-5/f21_edge_caching';
 import { isFeatureEnabled } from '../prod-foundation/feature-access';
 
@@ -52,14 +53,14 @@ const readDocument = async (id: string, teamId: number, organisationId: string) 
 };
 
 type Environment = Record<string, string | undefined>;
-type Revision = { teamId: number; organisationId: string; revision: string };
+type Revision = { id: string; teamId: number; organisationId: string; revision: string };
 
 // Every read checks live admin eligibility and all tuples displayed by the
 // page. A signature or recipient can change without touching the envelope.
 // PostgreSQL owns the tenant mapping, never the request or the cache.
-async function currentRevision(id: string, actorId: number) {
-  const [row] = await prisma.$queryRaw<Revision[]>`
-    SELECT e."teamId",t."organisationId",
+function readRevisions(ids: string[], actorId: number) {
+  return prisma.$queryRaw<Revision[]>`
+    SELECT e.id,e."teamId",t."organisationId",
        concat_ws('/', e.xmin::text,e.ctid::text, (
          SELECT string_agg(concat_ws(':',r.id,r.xmin::text,r.ctid::text,
            f.id,f.xmin::text,f.ctid::text,s.id,s.xmin::text,s.ctid::text), ',' ORDER BY r.id,f.id)
@@ -69,13 +70,52 @@ async function currentRevision(id: string, actorId: number) {
          WHERE r."envelopeId"=e.id
        )) AS revision
     FROM "Envelope" e JOIN "Team" t ON t.id=e."teamId"
-    WHERE e.id=${id} AND e.type='DOCUMENT'
+    WHERE e.id IN (${Prisma.join(ids)}) AND e.type='DOCUMENT'
       AND EXISTS (SELECT 1 FROM "User" u WHERE u.id=${actorId}
                     AND NOT u.disabled AND 'ADMIN'=ANY(u.roles))`;
-  if (!row) {
-    throw new AppError(AppErrorCode.NOT_FOUND);
-  }
-  return row;
+}
+
+type PendingRead = {
+  id: string;
+  resolve: (revision: Revision) => void;
+  reject: (error: unknown) => void;
+};
+const pending = new Map<number, PendingRead[]>();
+
+// Combine only requests already waiting for this actor. Detach the batch
+// before the query starts so a later request always sees a fresh DB decision.
+function currentRevision(id: string, actorId: number) {
+  return new Promise<Revision>((resolve, reject) => {
+    const existing = pending.get(actorId);
+    if (existing && existing.length < 32) {
+      existing.push({ id, resolve, reject });
+      return;
+    }
+    const batch = [{ id, resolve, reject }];
+    pending.set(actorId, batch);
+    setImmediate(async () => {
+      if (pending.get(actorId) === batch) {
+        pending.delete(actorId);
+      }
+      try {
+        const ids = [...new Set(batch.map((entry) => entry.id))];
+        const rows = await readRevisions(ids, actorId);
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        for (const entry of batch) {
+          const row = byId.get(entry.id);
+          if (row) {
+            entry.resolve(row);
+          } else {
+            entry.reject(new AppError(AppErrorCode.NOT_FOUND));
+          }
+        }
+      } catch (error) {
+        for (const entry of batch) {
+          entry.reject(error);
+        }
+      }
+    });
+  });
 }
 
 // Keep private data local to this worker. Never put signatures or personal
