@@ -13,10 +13,10 @@ import { Trans } from '@lingui/react/macro';
 import { RecipientRole, SigningStatus } from '@prisma/client';
 import { DownloadIcon } from 'lucide-react';
 import { DateTime } from 'luxon';
-import { Suspense } from 'react';
-import { Await, Link, redirect } from 'react-router';
+import { Link, redirect } from 'react-router';
 
 import { AdminDocumentDeleteDialog } from '~/components/dialogs/admin-document-delete-dialog';
+import { AdminDocumentStream } from '~/components/general/document/admin-document-stream';
 import { DocumentStatus } from '~/components/general/document/document-status';
 import { SettingsHeader } from '~/components/general/settings-header';
 import { AdminDocumentJobsTable } from '~/components/tables/admin-document-jobs-table';
@@ -37,19 +37,17 @@ export async function loader({ params, context }: Route.LoaderArgs) {
   return loadAdminDocument(id, context.get(adminActorId));
 }
 
-export default function AdminDocumentDetailsPage({ loaderData }: Route.ComponentProps) {
+export default function AdminDocumentDetailsPage({ loaderData, params }: Route.ComponentProps) {
   return (
-    <Suspense
-      fallback={
-        <div role="status" className="py-4 text-muted-foreground">
-          <Trans>Loading document…</Trans>
-        </div>
-      }
+    <AdminDocumentStream
+      documentId={params.id}
+      envelope={loaderData.envelope}
+      loading={<Trans>Loading document…</Trans>}
+      unavailable={<Trans>Unable to load this document.</Trans>}
+      back={<Trans>Back to documents</Trans>}
     >
-      <Await resolve={loaderData.envelope}>
-        {(envelope) => <AdminDocumentDetails key={envelope.id} envelope={envelope} />}
-      </Await>
-    </Suspense>
+      {(envelope) => <AdminDocumentDetails key={envelope.id} envelope={envelope} />}
+    </AdminDocumentStream>
   );
 }
 

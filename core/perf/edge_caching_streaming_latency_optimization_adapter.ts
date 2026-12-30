@@ -61,15 +61,18 @@ type Revision = { id: string; teamId: number; organisationId: string; revision: 
 function readRevisions(ids: string[], actorId: number) {
   return prisma.$queryRaw<Revision[]>`
     SELECT e.id,e."teamId",t."organisationId",
-       concat_ws('/', e.xmin::text,e.ctid::text, (
+       concat_ws('/', e.xmin::text,e.ctid::text,related.revisions) AS revision
+    FROM "Envelope" e JOIN "Team" t ON t.id=e."teamId"
+    JOIN LATERAL (
          SELECT string_agg(concat_ws(':',r.id,r.xmin::text,r.ctid::text,
-           f.id,f.xmin::text,f.ctid::text,s.id,s.xmin::text,s.ctid::text), ',' ORDER BY r.id,f.id)
+           f.id,f.xmin::text,f.ctid::text,s.id,s.xmin::text,s.ctid::text), ',' ORDER BY r.id,f.id) AS revisions
          FROM "Recipient" r
          LEFT JOIN "Field" f ON f."recipientId"=r.id
          LEFT JOIN "Signature" s ON s."fieldId"=f.id
          WHERE r."envelopeId"=e.id
-       )) AS revision
-    FROM "Envelope" e JOIN "Team" t ON t.id=e."teamId"
+         HAVING bool_and((f.id IS NULL OR f."envelopeId"=e.id)
+                      AND (s.id IS NULL OR s."recipientId"=r.id)) IS NOT FALSE
+    ) AS related ON true
     WHERE e.id IN (${Prisma.join(ids)}) AND e.type='DOCUMENT'
       AND EXISTS (SELECT 1 FROM "User" u WHERE u.id=${actorId}
                     AND NOT u.disabled AND 'ADMIN'=ANY(u.roles))`;
@@ -132,14 +135,30 @@ function discard(key: string) {
 
 type AdminDocument = Awaited<ReturnType<typeof readDocument>>;
 
+// A projection spans several Prisma statements. Never release or cache data
+// if access, tenancy or the displayed rows changed during that read.
+async function verifiedDocument(actorId: number, current: Revision): Promise<AdminDocument> {
+  const { id, teamId, organisationId, revision } = current;
+  const document = await readDocument(id, teamId, organisationId);
+  const fresh = await currentRevision(id, actorId);
+  if (fresh.teamId !== teamId || fresh.organisationId !== organisationId || fresh.revision !== revision) {
+    throw new AppError(AppErrorCode.NOT_FOUND);
+  }
+  return document;
+}
+
 // Resolve authorization before the HTTP headers can be committed. Only the
 // private projection can be deferred, never the admin or organisation check.
 export async function loadAdminDocument(id: string, actorId: number, env: Environment = process.env) {
   const current = await currentRevision(id, actorId);
   if (!isFeatureEnabled(env, 'R33-F21', current.organisationId)) {
-    return { envelope: await readDocument(id, current.teamId, current.organisationId) };
+    return { envelope: await verifiedDocument(actorId, current) };
   }
-  return { envelope: privateView(actorId, current) };
+  const envelope = privateView(actorId, current);
+  // Other matched loaders can still be running when this rejects. Observe
+  // rejection now, and return the original promise for the route boundary.
+  void envelope.catch(() => undefined);
+  return { envelope };
 }
 
 export async function getAdminDocument(
@@ -150,11 +169,9 @@ export async function getAdminDocument(
   return (await loadAdminDocument(id, actorId, env)).envelope;
 }
 
-async function privateView(
-  actorId: number,
-  { id, teamId, organisationId, revision }: Revision,
-): Promise<AdminDocument> {
-  const load = () => readDocument(id, teamId, organisationId);
+async function privateView(actorId: number, current: Revision): Promise<AdminDocument> {
+  const { id, teamId, organisationId, revision } = current;
+  const load = () => verifiedDocument(actorId, current);
   if (revision.length > 32768) {
     return load();
   }

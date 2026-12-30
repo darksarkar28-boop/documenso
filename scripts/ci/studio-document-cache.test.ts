@@ -5,7 +5,7 @@ import { unsafeGetEntireEnvelope } from '@documenso/lib/server-only/admin/get-en
 import { prisma } from '@documenso/prisma';
 import { seedDraftDocument } from '@documenso/prisma/seed/documents';
 import { seedUser, unseedUser } from '@documenso/prisma/seed/users';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import {
   getAdminDocument,
   loadAdminDocument,
@@ -53,6 +53,13 @@ it('checks admin access and every displayed document relation before reusing the
       data: { fieldId: field.id, recipientId: recipient.id, typedSignature: 'Signer' },
     });
     expect((await read()).recipients[0].fields[0].signature?.typedSignature).toBe('Signer');
+    // The two signature foreign keys can individually be valid but disagree.
+    await prisma.signature.update({
+      where: { id: signature.id },
+      data: { recipientId: fresh.recipients[1].id },
+    });
+    await expect(read()).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(getAdminDocument(doc.id, user.id, {})).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await prisma.signature.delete({ where: { id: signature.id } });
     expect((await read()).recipients[0].fields[0].signature).toBeNull();
 
@@ -99,6 +106,20 @@ it('checks admin access and every displayed document relation before reusing the
     expect(trashed.title).toBe('Revised');
     expect(trashed.deletedAt).toBeInstanceOf(Date);
     await prisma.user.update({ where: { id: user.id }, data: { roles: ['USER'] } });
+    // Simulate a successful first revision read already in transit when
+    // the admin was demoted. Projection and revalidation use real PostgreSQL.
+    const snapshots = vi.spyOn(prisma, '$queryRaw');
+    const stale = [{ id: doc.id, teamId: team.id, organisationId: organisation.id, revision: 'before-demotion' }];
+    try {
+      snapshots.mockResolvedValueOnce(stale);
+      const pending = await loadAdminDocument(doc.id, user.id, env);
+      await expect(pending.envelope).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      snapshots.mockResolvedValueOnce(stale);
+      await expect(loadAdminDocument(doc.id, user.id, {})).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      expect(snapshots).toHaveBeenCalledTimes(4);
+    } finally {
+      snapshots.mockRestore();
+    }
     await expect(loadAdminDocument(doc.id, user.id, env)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(read()).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await prisma.user.update({ where: { id: user.id }, data: { roles: ['ADMIN', 'USER'], disabled: true } });
