@@ -1,3 +1,4 @@
+import { setTimeout as backoff } from 'node:timers/promises';
 import { z } from 'zod';
 import { computePayloadHash } from '../../core/prod-batch-1/shared_primitives';
 import { isFeatureEnabled } from '../../core/prod-foundation/feature-access';
@@ -85,21 +86,33 @@ export const checkSpicePermission = async (
     ) {
       return unavailable;
     }
-    const response = await fetch(new URL('/v1/permissions/check', url), {
-      method: 'POST',
-      signal: AbortSignal.timeout(2000),
-      redirect: 'error',
-      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        consistency:
-          relation === 'viewer' && minimumToken
-            ? { atLeastAsFresh: { token: minimumToken } }
-            : { fullyConsistent: true },
-        resource: spiceObject(tenantId, namespace, objectId),
-        permission: relation,
-        subject: { object: spiceObject(tenantId, subjectType, subjectId) },
-      }),
-    });
+    const deadline = AbortSignal.timeout(5000);
+    const send = () =>
+      fetch(new URL('/v1/permissions/check', url), {
+        method: 'POST',
+        signal: AbortSignal.any([deadline, AbortSignal.timeout(1500)]),
+        redirect: 'error',
+        headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          consistency:
+            relation === 'viewer' && minimumToken
+              ? { atLeastAsFresh: { token: minimumToken } }
+              : { fullyConsistent: true },
+          resource: spiceObject(tenantId, namespace, objectId),
+          permission: relation,
+          subject: { object: spiceObject(tenantId, subjectType, subjectId) },
+        }),
+      });
+    let response = await send();
+    for (let retry = 0; retry < 3 && (response.status === 429 || response.status >= 500); retry++) {
+      const delay = response.headers.get('retry-after');
+      if (delay !== null && delay !== '0') {
+        break;
+      }
+      await response.body?.cancel();
+      await backoff(10 * 2 ** retry + Math.floor(Math.random() * 10), undefined, { signal: deadline });
+      response = await send();
+    }
     const result = await readDecision(response);
     return {
       status: 200 as const,

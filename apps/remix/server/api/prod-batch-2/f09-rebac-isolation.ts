@@ -185,7 +185,13 @@ export const createF09RebacIsolationRoute = (deps: {
       );
       if (result.body.allowed) {
         const latest = await deps.repository.findByIdForTenant(tenantId, row.id);
-        if (!latest || latest.version !== row.version) {
+        if (
+          !latest ||
+          latest.version !== row.version ||
+          latest.status !== 'ACTIVE' ||
+          latest.audit_checksum !== row.audit_checksum ||
+          latest.deleted_at !== null
+        ) {
           return c.json({ allowed: false, reason: 'STALE' }, 409);
         }
       }

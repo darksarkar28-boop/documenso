@@ -32,9 +32,20 @@ it('binds cached viewer permissions to a live membership, version, subject and Z
       res.writeHead(503).end();
       return;
     }
+    if (mode === 'revoke') {
+      await prisma.organisationGroup.update({
+        where: {
+          id: groupId,
+        },
+        data: {
+          organisationRole: 'MEMBER',
+        },
+      });
+    }
     res.writeHead(200, { 'content-type': 'application/json' }).end(
       JSON.stringify({
-        permissionship: mode === 'allow' ? 'PERMISSIONSHIP_HAS_PERMISSION' : 'PERMISSIONSHIP_NO_PERMISSION',
+        permissionship:
+          mode === 'allow' || mode === 'revoke' ? 'PERMISSIONSHIP_HAS_PERMISSION' : 'PERMISSIONSHIP_NO_PERMISSION',
         checkedAt: { token: 'rev-' + requests.length },
       }),
     );
@@ -95,7 +106,11 @@ it('binds cached viewer permissions to a live membership, version, subject and Z
     expect(await (await check('rev-2')).json()).toMatchObject({ allowed: false });
     expect(requests.at(-1)).toEqual({ atLeastAsFresh: { token: 'rev-2' } });
     mode = 'outage';
+    const beforeOutage = requests.length;
     expect((await check('rev-1')).status).toBe(503);
+    expect(requests.slice(beforeOutage)).toEqual(
+      Array.from({ length: 4 }, () => ({ atLeastAsFresh: { token: 'rev-1' } })),
+    );
     mode = 'allow';
     const restored = await (await check()).json();
     expect(restored.allowed).toBe(true);
@@ -121,15 +136,16 @@ it('binds cached viewer permissions to a live membership, version, subject and Z
     await read({ ...input, relation: 'editor' }, env, secret, 'v1', token);
     expect(requests).toHaveLength(count + 5);
     expect(requests.at(-1)).toEqual({ fullyConsistent: true });
-    await prisma.organisationGroup.update({
-      where: { id: groupId },
-      data: { organisationRole: 'MEMBER' },
+    mode = 'revoke';
+    expect(await (await check()).json()).toMatchObject({
+      allowed: false,
+      reason: 'UNBOUND_RESOURCE',
     });
     expect(await (await check(restored.checkedAt)).json()).toMatchObject({
       allowed: false,
       reason: 'UNBOUND_RESOURCE',
     });
-    expect(requests).toHaveLength(count + 5);
+    expect(requests).toHaveLength(count + 6);
   } finally {
     server.closeAllConnections();
     server.close();

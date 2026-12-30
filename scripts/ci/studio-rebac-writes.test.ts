@@ -31,7 +31,7 @@ it('requires a fresh tenant-bound editor decision on each real document update',
     }
     checks.push(JSON.parse(body));
     if (mode === 'down') {
-      res.writeHead(503).end();
+      res.writeHead(503, { 'Retry-After': '30' }).end();
       return;
     }
     res.writeHead(200, { 'content-type': 'application/json' });

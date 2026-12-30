@@ -91,5 +91,17 @@ export const checkPermission = async (
   if (!(await isBound(principal, namespace, objectId))) {
     return denied('UNBOUND_RESOURCE');
   }
-  return read(tuple, env, signingSecret, JSON.stringify([row.id, row.version, row.audit_checksum]), token);
+  const result = await read(
+    tuple,
+    env,
+    signingSecret,
+    JSON.stringify([row.id, row.version, row.audit_checksum]),
+    token,
+  );
+  // A remote response can arrive after local access was withdrawn. The policy
+  // version alone does not cover user, membership or resource changes.
+  if (result.body.allowed && !(await isBound(principal, namespace, objectId))) {
+    return denied('UNBOUND_RESOURCE');
+  }
+  return result;
 };
