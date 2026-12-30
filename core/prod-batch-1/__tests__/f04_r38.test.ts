@@ -1,5 +1,6 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { prisma } from '@documenso/prisma';
 import { Hono } from 'hono';
@@ -211,10 +212,25 @@ it('calibrates only verified field declarations, preserves replays and falls bac
     console.log('R38 loopback and local validation P95 (ms)', p95(latency), p95(local));
     expect(p95(latency)).toBeLessThan(950);
     expect(p95(local)).toBeLessThan(35);
+    const degraded: number[] = [];
     for (mode of ['offline', 'invalid', 'oversize', 'redirect', 'timeout', 'stalled-body']) {
       const started = performance.now();
       expect(await assessFields(scorer, tenantId, fields, fallback)).toEqual(fallback);
-      expect(performance.now() - started, mode).toBeLessThan(500);
+      const elapsed = performance.now() - started;
+      degraded.push(elapsed);
+      expect(elapsed, mode).toBeLessThan(500);
+    }
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(
+        process.env.GITHUB_STEP_SUMMARY,
+        'R33-F04 local validation P95 ' +
+          p95(local).toFixed(3) +
+          ' ms, R38 loopback P95 ' +
+          p95(latency).toFixed(2) +
+          ' ms (40 samples each), slowest of six fallback paths ' +
+          Math.max(...degraded).toFixed(2) +
+          ' ms.\n',
+      );
     }
   } finally {
     server.closeAllConnections();

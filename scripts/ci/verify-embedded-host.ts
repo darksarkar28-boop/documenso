@@ -15,16 +15,18 @@ export async function verifyEmbeddedHost(browser: Browser) {
       route.fulfill({ contentType: 'text/html', body: '<p>Signer</p>' }),
     );
     await page.goto('https://host.example.org/');
-    await page.addScriptTag({
-      type: 'module',
-      content:
-        source +
-        `
+    const mount = () =>
+      page.addScriptTag({
+        type: 'module',
+        content:
+          source +
+          `
   window.events=[];
   mountSigningFrame(document.body,{documentId:'draft',recipientToken:'example',serviceOrigin:'https://sign.example.org',
     session:{documentId:'draft',status:'ACTIVE',scope:'SIGN_ONLY',expiresAt:Math.floor(Date.now()/1000)+120,parentOrigin:location.origin,frameGrant:'r33-f04_00000000-0000-4000-8000-000000000000.1'},
     onEvent:event=>window.events.push(event)});`,
-    });
+      });
+    await mount();
     const frame = page.frameLocator('iframe');
     await expect(frame.getByText('Signer')).toBeVisible();
     const src = new URL((await page.locator('iframe').getAttribute('src')) ?? '');
@@ -52,6 +54,43 @@ export async function verifyEmbeddedHost(browser: Browser) {
       'field-signed',
       'document-completed',
     ]);
+    // A rejection is terminal even when a completion is already queued.
+    await mount();
+    await expect(frame.getByText('Signer')).toBeVisible();
+    await page.evaluate(() => {
+      const source = document.querySelector('iframe')?.contentWindow;
+      for (const action of ['document-rejected', 'document-completed']) {
+        window.dispatchEvent(
+          new MessageEvent('message', { source, origin: 'https://sign.example.org', data: { action } }),
+        );
+      }
+    });
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { events: string[] }).events)).toEqual([
+      'document-rejected',
+    ]);
+
+    // A suspended tab can deliver a message before the expiry timer runs.
+    await mount();
+    await expect(frame.getByText('Signer')).toBeVisible();
+    await page.evaluate(() => {
+      const source = document.querySelector('iframe')?.contentWindow;
+      const now = Date.now;
+      try {
+        Date.now = () => now() + 121000;
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            source,
+            origin: 'https://sign.example.org',
+            data: { action: 'document-completed' },
+          }),
+        );
+      } finally {
+        Date.now = now;
+      }
+    });
+    await expect(page.locator('iframe')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as unknown as { events: string[] }).events)).toEqual([]);
   } finally {
     await page.close();
   }
