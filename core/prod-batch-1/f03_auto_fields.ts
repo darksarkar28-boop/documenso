@@ -965,6 +965,19 @@ export const createF03AutoFieldsService = (deps: {
       };
     }
 
+    // Build a delta only from the version the writer observed. A future
+    // version could otherwise become current between this read and the CAS,
+    // letting a stale snapshot overwrite a concurrent commit.
+    if (existing.version !== parsed.data.expectedVersion) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'VERSION_CONFLICT',
+        message: `Optimistic lock failed for expectedVersion ${parsed.data.expectedVersion}`,
+        latencyMs: measureServerLatencyMs(startMark),
+      };
+    }
+
     const existingPayload = extractStoredPayload(existing.payload_json);
     const incomingDeltas = parsed.data.deltas.map((delta) => normalizeDeltaInput(delta, principal.actorId));
 
@@ -1012,7 +1025,8 @@ export const createF03AutoFieldsService = (deps: {
       updated = await deps.repository.updateWithOptimisticLock({
         tenantId: principal.tenantId,
         id,
-        expectedVersion: parsed.data.expectedVersion,
+        expectedVersion: existing.version,
+        observedPlacement: existing,
         status: nextStatus,
         payloadJson: nextPayload,
         auditChecksum: nextAuditChecksum,

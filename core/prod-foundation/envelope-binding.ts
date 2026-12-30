@@ -115,6 +115,50 @@ const allowed = async (feature: Feature, context: Context, inputs: Record<string
   );
 };
 
+// A placement and its sender permissions must come from the same database
+// snapshot. Restrict this path to the mounted PostgreSQL repository. A custom
+// repository must still resolve its own rows before the normal binding check.
+const authorizedPlacement = async (context: Context, tenantId: string, id: string): Promise<FeatureStateRow | null> => {
+  const { principal, operation } = context;
+  const userId = Number(principal.actorId);
+  if (
+    principal.tenantId !== tenantId ||
+    !Number.isSafeInteger(userId) ||
+    userId <= 0 ||
+    userId > 2147483647 ||
+    String(userId) !== principal.actorId
+  ) {
+    return null;
+  }
+  const allowFinalized = operation === 'read' || operation === 'delete';
+  const [row] = await prisma.$queryRaw<(Omit<FeatureStateRow, 'payload_json'> & { payload_json: string })[]>`
+    SELECT p.id, p.tenant_id, p.idempotency_key, p.status, p.version, p.request_hash,
+           p.payload_json::text AS payload_json, p.audit_checksum, p.deleted_at, p.created_at, p.updated_at
+    FROM documenso_core_f03_state_f03 p
+    JOIN "Envelope" e ON e.id = (p.payload_json->>'documentId')
+    JOIN "Team" t ON t.id = e."teamId" AND t."organisationId" = p.tenant_id
+    JOIN "User" u ON u.id = e."userId" AND u.disabled = false
+    WHERE p.tenant_id = ${tenantId} AND p.id = ${id} AND p.deleted_at IS NULL
+      AND jsonb_typeof(p.payload_json->'documentId') = 'string'
+      AND e."userId" = ${userId} AND e."deletedAt" IS NULL AND e.type = 'DOCUMENT'
+      AND (${allowFinalized} OR e.status = 'DRAFT')
+      AND EXISTS (
+        SELECT 1 FROM "OrganisationMember" m
+        JOIN "OrganisationGroupMember" gm ON gm."organisationMemberId" = m.id
+        JOIN "OrganisationGroup" g ON g.id = gm."groupId"
+        WHERE m."userId" = u.id AND m."organisationId" = p.tenant_id
+          AND g."organisationId" = p.tenant_id AND g."organisationRole" = 'ADMIN'
+      )`;
+  if (!row) {
+    return null;
+  }
+  const payload = object(JSON.parse(row.payload_json));
+  if (typeof payload.documentId !== 'string' || !payload.documentId.length || payload.documentId.length > 128) {
+    return null;
+  }
+  return { ...row, payload_json: payload };
+};
+
 // The same repository serves the two URL aliases. Keep identity request-local
 // even when concurrent callers share the same Studio service instance.
 export const bindEnvelope = (
@@ -122,6 +166,7 @@ export const bindEnvelope = (
   feature: Feature,
   guard: ProdAuthGuard,
   repository: FeatureStateRepository,
+  options?: { livePlacementLookup: boolean },
 ): FeatureStateRepository => {
   const scope = new AsyncLocalStorage<Context>();
   const definition = features.find((item) => item.id === feature);
@@ -187,6 +232,10 @@ export const bindEnvelope = (
     return rows.filter((row, index) => row.tenant_id === context.principal.tenantId && permitted.has(inputs[index]));
   };
   const findByIdForTenant: FeatureStateRepository['findByIdForTenant'] = async (tenantId, id) => {
+    if (feature === 'R33-F03' && options?.livePlacementLookup) {
+      const context = scope.getStore();
+      return context ? authorizedPlacement(context, tenantId, id) : null;
+    }
     const row = await repository.findByIdForTenant(tenantId, id);
     return row ? ((await visible([row]))[0] ?? null) : null;
   };

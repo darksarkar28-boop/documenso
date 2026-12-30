@@ -26,7 +26,9 @@ export const createIsolatedF03App = (deps: {
       authGuard: deps.authGuard,
       provider: deps.enforceEnvelope ? deps.provider : undefined,
       repository: deps.enforceEnvelope
-        ? bindEnvelope(app, 'R33-F03', deps.authGuard, repositories.f03)
+        ? bindEnvelope(app, 'R33-F03', deps.authGuard, repositories.f03, {
+            livePlacementLookup: Object.is(deps.prismaClient, prisma),
+          })
         : repositories.f03,
     }),
   );

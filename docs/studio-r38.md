@@ -16,8 +16,14 @@ The PostgreSQL worker test connects to two separate socket servers and writes th
 
 ## Reconciling edits across workers
 
-Send the observed record version with each delta. If two sessions edit the same version, one write commits and the other receives 409. Fetch the current snapshot before retrying. Preserve the original edit clock on replay. Assign a newer Lamport clock only to a new user action.
+Send the observed record version with each delta. Stale and future versions return 409 before reconciliation. Writes also check that the observed version is still current at commit time. If two sessions edit the same version, one write commits and the other receives 409. Fetch the current snapshot before retrying. Preserve the original edit clock on replay. Assign a newer Lamport clock only to a new user action.
 
 Compacted snapshots retain the field ID, actor and Lamport clock of each deletion. They discard the deleted geometry. A stale edit cannot restore the field. An equal-clock deletion wins over the same actor's update. Two different updates from the same actor at one clock use canonical field ordering. Old snapshots with only deleted IDs use their recorded maximum clock as the boundary. No database migration is required. Keep all writers on this version while relying on deletion history.
 
 Run the PostgreSQL and socket checks against a loopback database with `npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts f03_workers f03_compaction`.
+
+Transient 429 and 5xx responses retry up to three times with jitter, the same request ID and one shared 300 ms deadline. A nonzero Retry-After triggers immediate deterministic fallback. Five failed requests for a tenant in a rolling 30 seconds open a worker-local circuit. Invalid, oversized and uncorrelated responses count once per logical request. Intervening ordinary successes do not erase failures. After 15 seconds, the next request checks the same origin at GET /healthz without credentials or document content. A failed check keeps the circuit open. Only one request probes at a time. A successful probe followed by a valid inference restores normal service. There is no background probe.
+
+The tenant quota uses a PostgreSQL upsert for the debit across workers. The placement write validates the audit history and compares tenant, ID, active version, status, checksum and prior JSON in one conditional write. Only a matching snapshot is replaced. The two-worker test records cumulative times for the PATCH response, revision detection, authorized snapshot read and last peer. The delivery gate still measures the entire request to all 50 recipients.
+
+The mounted PostgreSQL lookup reads each placement together with its sender, active account, team, tenant and live organisation admin membership in one statement. Finalized documents remain readable by their authorized sender but cannot receive new placement deltas. Authorization is checked again for every changed snapshot. A disabled or demoted sender cannot use an older bearer to keep receiving updates.

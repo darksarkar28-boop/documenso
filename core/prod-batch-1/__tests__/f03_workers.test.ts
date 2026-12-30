@@ -27,17 +27,30 @@ it('delivers committed REST and remote worker edits, resumes, and denies a revok
   };
   const guard = createLiveDocumensoAuthGuard(env);
   const gated = tenantFeatureGuard(guard, 'R33-F03', env);
+  type Delivery = { started: number; written: number; detected: number; loaded: number; received: number };
+  const measurements: Delivery[] = [];
+  let active: Delivery | undefined;
+  const revisions: typeof changedPlacements = async (watches) => {
+    const changed = await changedPlacements(watches);
+    if (changed.size && active) {
+      active.detected = performance.now();
+    }
+    return changed;
+  };
   const mount = () => {
     const app = new Hono();
+    app.use('/api/v2/documenso/*', async (c, next) => {
+      await next();
+      if (active && c.req.method === 'GET') {
+        active.loaded = performance.now();
+      }
+    });
     app.use('/api/v2/documenso/*', protectProductionMutations(guard, postgresTenantPolicy(prisma)));
     app.route('/api/v2', createLiveF03Route(env));
     return app;
   };
   const app = mount();
-  const hosts = [
-    placementSockets(mount(), 0, gated, changedPlacements),
-    placementSockets(mount(), 0, gated, changedPlacements),
-  ];
+  const hosts = [placementSockets(mount(), 0, gated, revisions), placementSockets(mount(), 0, gated, revisions)];
   const clients: WebSocket[] = [];
   try {
     await Promise.all(hosts.map((host) => once(host, 'listening')));
@@ -119,14 +132,19 @@ it('delivers committed REST and remote worker edits, resumes, and denies a revok
     for (let version = 3; version < 33; version++) {
       const all = Promise.all(clients.map((c) => receive(c, version + 1)));
       const start = performance.now();
+      active = { started: start, written: 0, detected: 0, loaded: 0, received: 0 };
       const saved = await app.request(path + '/' + record.id, {
         method: 'PATCH',
         headers,
         body: JSON.stringify(update(version)),
       });
+      active.written = performance.now();
       expect(saved.status).toBe(200);
       await all;
-      timings.push(performance.now() - start);
+      active.received = performance.now();
+      timings.push(active.received - start);
+      measurements.push(active);
+      active = undefined;
     }
     const p95 = timings.sort((a, b) => a - b)[Math.ceil(timings.length * 0.95) - 1];
     console.log('PostgreSQL REST write through two workers to all 50 peers, P95 ms', p95, 'reconnect ms', catchup);
@@ -138,6 +156,20 @@ it('delivers committed REST and remote worker edits, resumes, and denies a revok
           ' ms. Reconnect ' +
           catchup.toFixed(2) +
           ' ms.\n',
+      );
+    }
+    const slowest = measurements
+      .sort((a, b) => b.received - b.started - (a.received - a.started))
+      .slice(0, 3)
+      .map(({ started, written, detected, loaded, received }) =>
+        [written, detected, loaded, received].map((time) => (time - started).toFixed(2)).join('/'),
+      );
+    if (processEnvironment.GITHUB_STEP_SUMMARY) {
+      appendFileSync(
+        processEnvironment.GITHUB_STEP_SUMMARY,
+        'Slowest three edits, cumulative ms to PATCH response / final revision detection / authorized GET / all peers: ' +
+          slowest.join(', ') +
+          '\n',
       );
     }
     expect(catchup).toBeLessThan(250);
@@ -175,6 +207,64 @@ it('delivers committed REST and remote worker edits, resumes, and denies a revok
       fields: [{ fieldId: 'sig', lamportClock: 41 }],
       deletedFieldIds: [],
     });
+    const writers = [app, mount(), mount()];
+    for (let version = 37; version < 43; version++) {
+      const observed = Promise.all(clients.map((socket) => receive(socket, version + 1)));
+      const results = await Promise.all(
+        writers.map((worker, index) => {
+          const change = update(version);
+          change.deltas[0].lamportClock = version + 10;
+          change.deltas[0].x = 0.2 + index / 10;
+          return worker.request(path + '/' + record.id, { method: 'PATCH', headers, body: JSON.stringify(change) });
+        }),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+      await observed;
+      const winner = results.find((result) => result.status === 200);
+      const stored = await prisma.documensoCoreF03StateF03.findFirstOrThrow({
+        where: {
+          id: record.id,
+          tenant_id: tenantId,
+        },
+      });
+      expect(stored.version).toBe(version + 1);
+      if (!winner) {
+        throw new Error('No winning update');
+      }
+      expect(stored.audit_checksum).toBe((await winner.json()).record.audit_checksum);
+    }
+    const rejected = await Promise.all([write(42, 'UPSERT', 60, 0.6), write(44, 'UPSERT', 60, 0.7)]);
+    for (const response of rejected) {
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: 'VERSION_CONFLICT' });
+    }
+    expect(
+      await prisma.documensoCoreF03StateF03.findFirstOrThrow({
+        where: { id: record.id, tenant_id: tenantId },
+        select: { version: true },
+      }),
+    ).toEqual({ version: 43 });
+    const get = () => app.request(path + '/' + record.id, { headers });
+    await prisma.envelope.update({ where: { id: documentId }, data: { status: 'PENDING' } });
+    expect((await get()).status).toBe(200);
+    expect((await write(43, 'UPSERT', 61, 0.2)).status).toBe(404);
+    await prisma.envelope.update({ where: { id: documentId }, data: { status: 'DRAFT' } });
+    const admins = await prisma.organisationGroup.findMany({
+      where: { organisationId: tenantId, organisationRole: 'ADMIN' },
+      select: { id: true },
+    });
+    const adminIds = admins.map(({ id }) => id);
+    await prisma.organisationGroup.updateMany({
+      where: { organisationId: tenantId, id: { in: adminIds } },
+      data: { organisationRole: 'MEMBER' },
+    });
+    expect((await get()).status).toBe(404);
+    expect((await write(43, 'UPSERT', 62, 0.3)).status).toBe(404);
+    await prisma.organisationGroup.updateMany({
+      where: { organisationId: tenantId, id: { in: adminIds } },
+      data: { organisationRole: 'ADMIN' },
+    });
+    expect((await get()).status).toBe(200);
     const denied = Promise.all(clients.map((c) => once(c, 'close', { signal: AbortSignal.timeout(3000) })));
     await prisma.user.update({ where: { id: admin.user.id }, data: { disabled: true } });
     await prisma.documensoCoreF03StateF03.update({ where: { id: record.id }, data: { version: { increment: 1 } } });
