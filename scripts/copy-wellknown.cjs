@@ -2,7 +2,7 @@
 
 /* eslint-disable @typescript-eslint/no-var-requires */
 const path = require('path');
-const fs = require('fs');
+const fs = require('node:fs');
 
 const wellKnownPath = path.join(__dirname, '../.well-known');
 
