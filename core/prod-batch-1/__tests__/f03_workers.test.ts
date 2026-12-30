@@ -142,6 +142,39 @@ it('delivers committed REST and remote worker edits, resumes, and denies a revok
     }
     expect(catchup).toBeLessThan(250);
     expect(p95).toBeLessThan(45);
+    const write = (expectedVersion: number, operation: string, clock: number, x: number) =>
+      app.request(`${path}/${record.id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          expectedVersion,
+          deltas: [{ ...update(expectedVersion).deltas[0], operation, lamportClock: clock, x }],
+        }),
+      });
+    const winners = Promise.all(clients.map((socket) => receive(socket, 34)));
+    const competing = await Promise.all([write(33, 'UPSERT', 34, 0.5), write(33, 'UPSERT', 34, 0.7)]);
+    expect(competing.map((item) => item.status).sort()).toEqual([200, 409]);
+    await winners;
+
+    const committed = async (version: number, operation: string, clock: number) => {
+      const observed = Promise.all(clients.map((socket) => receive(socket, version + 1)));
+      const result = await write(version, operation, clock, 0.1);
+      expect(result.status).toBe(200);
+      await observed;
+      return (await result.json()).reconciliation;
+    };
+    const removed = await committed(34, 'DELETE', 40);
+    expect(removed.deletedFieldIds).toEqual(['sig']);
+    expect(await committed(35, 'UPSERT', 39)).toMatchObject({
+      fields: [],
+      deletedFieldIds: ['sig'],
+      ignoredStaleDeltaCount: 1,
+      snapshotChecksum: removed.snapshotChecksum,
+    });
+    expect(await committed(36, 'UPSERT', 41)).toMatchObject({
+      fields: [{ fieldId: 'sig', lamportClock: 41 }],
+      deletedFieldIds: [],
+    });
     const denied = Promise.all(clients.map((c) => once(c, 'close', { signal: AbortSignal.timeout(3000) })));
     await prisma.user.update({ where: { id: admin.user.id }, data: { disabled: true } });
     await prisma.documensoCoreF03StateF03.update({ where: { id: record.id }, data: { version: { increment: 1 } } });

@@ -13,3 +13,11 @@ The socket host authenticates every peer on each committed update. The feature g
 Run `node --import tsx scripts/ci/verify-placement-latency.ts` after installing dependencies. The transport test opens 50 distinct signed sessions for a single sender, sends 600 changes, and reconnects a client after each change. It checks 30,000 authorization decisions and all recipient versions. Delivery to the last peer must stay below 45 ms P95 and every reconnect below 250 ms. The endpoint uses an in-memory snapshot fixture to isolate the socket transport. The PostgreSQL contracts run separately.
 
 The PostgreSQL worker test connects to two separate socket servers and writes through a third REST app. It verifies updates in both directions, reconnect catch-up and disabled-sender denial. Thirty REST updates must reach all 50 sockets in under 45 ms P95 with a reconnect under 250 ms. Every message carries the latest committed snapshot. Intermediate versions may be coalesced between ticks.
+
+## Reconciling edits across workers
+
+Send the observed record version with each delta. If two sessions edit the same version, one write commits and the other receives 409. Fetch the current snapshot before retrying. Preserve the original edit clock on replay. Assign a newer Lamport clock only to a new user action.
+
+Compacted snapshots retain the field ID, actor and Lamport clock of each deletion. They discard the deleted geometry. A stale edit cannot restore the field. An equal-clock deletion wins over the same actor's update. Two different updates from the same actor at one clock use canonical field ordering. Old snapshots with only deleted IDs use their recorded maximum clock as the boundary. No database migration is required. Keep all writers on this version while relying on deletion history.
+
+Run the PostgreSQL and socket checks against a loopback database with `npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts f03_workers f03_compaction`.

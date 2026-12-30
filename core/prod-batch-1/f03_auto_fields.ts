@@ -104,11 +104,14 @@ export type FieldDeltaRecord = PlacedField & {
   operation: 'UPSERT' | 'DELETE';
 };
 
+type FieldDeletion = Pick<PlacedField, 'fieldId' | 'lamportClock' | 'actorId'>;
+
 export type ReconcileFieldDeltasResult =
   | {
       ok: true;
       fields: PlacedField[];
       deletedFieldIds: string[];
+      deletions: FieldDeletion[];
       maxLamportClock: number;
       vectorClock: Record<string, number>;
       appliedDeltaCount: number;
@@ -133,6 +136,7 @@ export type F03StoredPayload = {
   minConfidence: number;
   fields: PlacedField[];
   deletedFieldIds: string[];
+  deletions: FieldDeletion[];
   maxLamportClock: number;
   vectorClock: Record<string, number>;
   snapshotChecksum: string;
@@ -486,18 +490,26 @@ export const reconcileFieldDeltas = (
   incomingDeltas: readonly FieldDeltaRecord[],
   options?: {
     existingDeletedFieldIds?: readonly string[];
+    existingDeletions?: readonly FieldDeletion[];
+    existingMaxLamportClock?: number;
     existingVectorClock?: Record<string, number>;
   },
 ): ReconcileFieldDeltasResult => {
-  const stateByFieldId = new Map<
-    string,
-    {
-      field: PlacedField;
-      deleted: boolean;
+  const stateByFieldId = new Map<string, PlacedField>();
+  const removed = new Map<string, FieldDeletion>();
+  let maxLamportClock = options?.existingMaxLamportClock ?? 0;
+  for (const deletion of options?.existingDeletions ?? []) {
+    removed.set(deletion.fieldId, deletion);
+    maxLamportClock = Math.max(maxLamportClock, deletion.lamportClock);
+  }
+  // Older snapshots stored only the deleted IDs. Require an edit beyond
+  // their last known clock before allowing any such field to reappear.
+  for (const fieldId of options?.existingDeletedFieldIds ?? []) {
+    if (!removed.has(fieldId)) {
+      removed.set(fieldId, { fieldId, lamportClock: maxLamportClock, actorId: '' });
     }
-  >();
+  }
 
-  let maxLamportClock = 0;
   let globalVectorClock: Record<string, number> = mergeVectorClocks(options?.existingVectorClock ?? {});
 
   for (const field of existingFields) {
@@ -513,8 +525,8 @@ export const reconcileFieldDeltas = (
     };
 
     const prev = stateByFieldId.get(field.fieldId);
-    if (!prev || compareFieldOrder(prev.field, normalizedField) <= 0) {
-      stateByFieldId.set(field.fieldId, { field: normalizedField, deleted: false });
+    if (!removed.has(field.fieldId) && (!prev || compareFieldOrder(prev, normalizedField) <= 0)) {
+      stateByFieldId.set(field.fieldId, normalizedField);
     }
 
     maxLamportClock = Math.max(maxLamportClock, normalizedField.lamportClock);
@@ -526,7 +538,6 @@ export const reconcileFieldDeltas = (
     );
   }
 
-  const deletedSet = new Set<string>(options?.existingDeletedFieldIds ?? []);
   const orderedDeltas = [...incomingDeltas].sort(compareFieldOrder);
 
   let appliedDeltaCount = 0;
@@ -564,43 +575,52 @@ export const reconcileFieldDeltas = (
     );
 
     const current = stateByFieldId.get(delta.fieldId);
+    const deletion = removed.get(delta.fieldId);
+    if (
+      deletion &&
+      (deletion.actorId
+        ? compareFieldOrder(deletion, candidateField) >= 0
+        : deletion.lamportClock >= candidateField.lamportClock)
+    ) {
+      ignoredStaleDeltaCount += 1;
+      continue;
+    }
+
     if (current) {
-      const cmp = compareFieldOrder(current.field, candidateField);
-      if (cmp > 0) {
-        ignoredStaleDeltaCount += 1;
-        continue;
-      }
-      if (cmp === 0 && current.deleted && delta.operation === 'UPSERT') {
+      const order = compareFieldOrder(current, candidateField);
+      // Concurrent tabs can produce two different edits with the same actor
+      // and clock. Choose one canonical value independent of arrival order.
+      if (
+        order > 0 ||
+        (order === 0 &&
+          delta.operation === 'UPSERT' &&
+          compareStrings(canonicalJson(current), canonicalJson(candidateField)) >= 0)
+      ) {
         ignoredStaleDeltaCount += 1;
         continue;
       }
     }
 
     if (delta.operation === 'DELETE') {
-      stateByFieldId.set(delta.fieldId, { field: candidateField, deleted: true });
-      deletedSet.add(delta.fieldId);
+      const { fieldId, actorId, lamportClock } = candidateField;
+      stateByFieldId.delete(fieldId);
+      removed.set(fieldId, { fieldId, actorId, lamportClock });
     } else {
-      stateByFieldId.set(delta.fieldId, { field: candidateField, deleted: false });
-      deletedSet.delete(delta.fieldId);
+      stateByFieldId.set(delta.fieldId, candidateField);
+      removed.delete(delta.fieldId);
     }
-
     appliedDeltaCount += 1;
   }
 
-  const compactedFields: PlacedField[] = [];
-  for (const entry of stateByFieldId.values()) {
-    if (!entry.deleted) {
-      compactedFields.push(entry.field);
-    }
-  }
-
-  compactedFields.sort(compareFieldOrder);
-  const deletedFieldIds = [...deletedSet].sort(compareStrings);
+  const compactedFields = [...stateByFieldId.values()].sort(compareFieldOrder);
+  const deletions = [...removed.values()].sort((a, b) => compareStrings(a.fieldId, b.fieldId));
+  const deletedFieldIds = deletions.map(({ fieldId }) => fieldId);
 
   const snapshotChecksum = sha256Hex(
     canonicalJson({
       fields: compactedFields,
       deletedFieldIds,
+      ...(deletions.length ? { deletions } : {}),
       maxLamportClock,
       vectorClock: globalVectorClock,
     }),
@@ -610,6 +630,7 @@ export const reconcileFieldDeltas = (
     ok: true,
     fields: compactedFields,
     deletedFieldIds,
+    deletions,
     maxLamportClock,
     vectorClock: globalVectorClock,
     appliedDeltaCount,
@@ -647,6 +668,7 @@ const extractStoredPayload = (rawPayload: unknown): F03StoredPayload => {
     minConfidence: typeof record.minConfidence === 'number' ? record.minConfidence : 0.5,
     fields: Array.isArray(record.fields) ? (record.fields as PlacedField[]) : [],
     deletedFieldIds: Array.isArray(record.deletedFieldIds) ? (record.deletedFieldIds as string[]) : [],
+    deletions: Array.isArray(record.deletions) ? record.deletions : [],
     maxLamportClock: typeof record.maxLamportClock === 'number' ? record.maxLamportClock : 0,
     vectorClock:
       record.vectorClock && typeof record.vectorClock === 'object'
@@ -773,6 +795,7 @@ export const createF03AutoFieldsService = (deps: {
       minConfidence: input.minConfidence,
       fields: reconciled.fields,
       deletedFieldIds: reconciled.deletedFieldIds,
+      deletions: reconciled.deletions,
       maxLamportClock: reconciled.maxLamportClock,
       vectorClock: reconciled.vectorClock,
       snapshotChecksum: reconciled.snapshotChecksum,
@@ -947,6 +970,8 @@ export const createF03AutoFieldsService = (deps: {
 
     const reconciled = reconcileFieldDeltas(existingPayload.fields, incomingDeltas, {
       existingDeletedFieldIds: existingPayload.deletedFieldIds,
+      existingDeletions: existingPayload.deletions,
+      existingMaxLamportClock: existingPayload.maxLamportClock,
       existingVectorClock: existingPayload.vectorClock,
     });
 
@@ -975,6 +1000,7 @@ export const createF03AutoFieldsService = (deps: {
       ...existingPayload,
       fields: reconciled.fields,
       deletedFieldIds: reconciled.deletedFieldIds,
+      deletions: reconciled.deletions,
       maxLamportClock: reconciled.maxLamportClock,
       vectorClock: reconciled.vectorClock,
       snapshotChecksum: reconciled.snapshotChecksum,
