@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { f21CreateSchema, f21UpdateSchema, singleflight } from '../f21_edge_caching';
+import { evaluateEdgeLatencySla, f21CreateSchema, f21UpdateSchema, singleflight } from '../f21_edge_caching';
 
 it('coalesces only simultaneous reads of the same scope and frees rejected requests', async () => {
   const read = singleflight<number>();
@@ -46,4 +46,17 @@ it('bounds distinct in-flight reads while admitting duplicates and preserving a 
   newer.finish(2);
   expect(await current).toBe(2);
   expect(await read('b', () => Promise.resolve(3))).toBe(3);
+});
+
+it('does not promote a near miss when the displayed reduction rounds up to 40 percent', () => {
+  const measure = (observedP95Ms: number) =>
+    evaluateEdgeLatencySla({
+      baselineP95Ms: 100,
+      observedP95Ms,
+      cacheHits: 1,
+      coalescedRequests: 0,
+      totalRequests: 1,
+    });
+  expect(measure(60.001)).toMatchObject({ latencyReductionPct: 40, slaMet: false });
+  expect(measure(60).slaMet).toBe(true);
 });

@@ -130,14 +130,32 @@ function discard(key: string) {
   }
 }
 
+type AdminDocument = Awaited<ReturnType<typeof readDocument>>;
+
+// Resolve authorization before the HTTP headers can be committed. Only the
+// private projection can be deferred, never the admin or organisation check.
+export async function loadAdminDocument(id: string, actorId: number, env: Environment = process.env) {
+  const current = await currentRevision(id, actorId);
+  if (!isFeatureEnabled(env, 'R33-F21', current.organisationId)) {
+    return { envelope: await readDocument(id, current.teamId, current.organisationId) };
+  }
+  return { envelope: privateView(actorId, current) };
+}
+
 export async function getAdminDocument(
   id: string,
   actorId: number,
   env: Environment = process.env,
-): Promise<Awaited<ReturnType<typeof readDocument>>> {
-  const { teamId, organisationId, revision } = await currentRevision(id, actorId);
+): Promise<AdminDocument> {
+  return (await loadAdminDocument(id, actorId, env)).envelope;
+}
+
+async function privateView(
+  actorId: number,
+  { id, teamId, organisationId, revision }: Revision,
+): Promise<AdminDocument> {
   const load = () => readDocument(id, teamId, organisationId);
-  if (!isFeatureEnabled(env, 'R33-F21', organisationId) || revision.length > 32768) {
+  if (revision.length > 32768) {
     return load();
   }
   const key = JSON.stringify([organisationId, teamId, actorId, id, revision]);

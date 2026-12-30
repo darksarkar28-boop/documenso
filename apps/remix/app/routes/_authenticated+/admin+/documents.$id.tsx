@@ -13,7 +13,8 @@ import { Trans } from '@lingui/react/macro';
 import { RecipientRole, SigningStatus } from '@prisma/client';
 import { DownloadIcon } from 'lucide-react';
 import { DateTime } from 'luxon';
-import { Link, redirect } from 'react-router';
+import { Suspense } from 'react';
+import { Await, Link, redirect } from 'react-router';
 
 import { AdminDocumentDeleteDialog } from '~/components/dialogs/admin-document-delete-dialog';
 import { DocumentStatus } from '~/components/general/document/document-status';
@@ -23,7 +24,7 @@ import { AdminDocumentLogsTable } from '~/components/tables/admin-document-logs-
 import { AdminDocumentRecipientsTable } from '~/components/tables/admin-document-recipients-table';
 
 import { adminActorId } from '~/middleware/admin';
-import { getAdminDocument } from '../../../../../../core/perf/edge_caching_streaming_latency_optimization_adapter';
+import { loadAdminDocument } from '../../../../../../core/perf/edge_caching_streaming_latency_optimization_adapter';
 import type { Route } from './+types/documents.$id';
 
 export async function loader({ params, context }: Route.LoaderArgs) {
@@ -33,14 +34,28 @@ export async function loader({ params, context }: Route.LoaderArgs) {
     throw redirect('/admin/documents');
   }
 
-  const envelope = await getAdminDocument(id, context.get(adminActorId));
-
-  return { envelope };
+  return loadAdminDocument(id, context.get(adminActorId));
 }
 
 export default function AdminDocumentDetailsPage({ loaderData }: Route.ComponentProps) {
-  const { envelope } = loaderData;
+  return (
+    <Suspense
+      fallback={
+        <div role="status" className="py-4 text-muted-foreground">
+          <Trans>Loading document…</Trans>
+        </div>
+      }
+    >
+      <Await resolve={loaderData.envelope}>
+        {(envelope) => <AdminDocumentDetails key={envelope.id} envelope={envelope} />}
+      </Await>
+    </Suspense>
+  );
+}
 
+type AdminDocumentDetailsProps = { envelope: Awaited<Route.ComponentProps['loaderData']['envelope']> };
+
+function AdminDocumentDetails({ envelope }: AdminDocumentDetailsProps) {
   const { _, i18n } = useLingui();
   const { toast } = useToast();
 

@@ -98,7 +98,8 @@ export const evaluateEdgeLatencySla = (input: {
   const safeTotal = Math.max(1, input.totalRequests);
   const cacheHitRatePct = Number(((Math.min(input.cacheHits, safeTotal) / safeTotal) * 100).toFixed(2));
   const singleflightSavingsPct = Number(((Math.min(input.coalescedRequests, safeTotal) / safeTotal) * 100).toFixed(2));
-  const slaMet = latencyReductionPct >= 40;
+  // Apply the target before rounding for display. A 39.999% reduction fails.
+  const slaMet = input.observedP95Ms <= input.baselineP95Ms * 0.6;
 
   return {
     latencyReductionPct,

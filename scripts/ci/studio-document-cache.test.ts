@@ -6,7 +6,10 @@ import { prisma } from '@documenso/prisma';
 import { seedDraftDocument } from '@documenso/prisma/seed/documents';
 import { seedUser, unseedUser } from '@documenso/prisma/seed/users';
 import { expect, it } from 'vitest';
-import { getAdminDocument } from '../../core/perf/edge_caching_streaming_latency_optimization_adapter';
+import {
+  getAdminDocument,
+  loadAdminDocument,
+} from '../../core/perf/edge_caching_streaming_latency_optimization_adapter';
 
 it('checks admin access and every displayed document relation before reusing the private view', async () => {
   const url = new URL(process.env.NEXT_PRIVATE_DATABASE_URL ?? '');
@@ -23,7 +26,12 @@ it('checks admin access and every displayed document relation before reusing the
     const env = { DOCUMENSO_PROD_FEATURES: 'R33-F21', DOCUMENSO_PROD_TENANTS_R33_F21: organisation.id };
     const read = () => getAdminDocument(doc.id, user.id, env);
     const legacy = () => unsafeGetEntireEnvelope({ id: { type: 'envelopeId', id: doc.id }, type: 'DOCUMENT' });
-    const first = await read();
+    const deferred = await loadAdminDocument(doc.id, user.id, env);
+    expect(deferred.envelope).toBeInstanceOf(Promise);
+    const direct = await loadAdminDocument(doc.id, user.id, {});
+    expect(direct.envelope).not.toBeInstanceOf(Promise);
+    const first = await deferred.envelope;
+    expect(first).toEqual(direct.envelope);
     expect(first).toEqual(await getAdminDocument(doc.id, user.id, {}));
     expect(first.recipients).toHaveLength(8);
     expect(first.recipients[0]).not.toHaveProperty('token');
@@ -91,11 +99,14 @@ it('checks admin access and every displayed document relation before reusing the
     expect(trashed.title).toBe('Revised');
     expect(trashed.deletedAt).toBeInstanceOf(Date);
     await prisma.user.update({ where: { id: user.id }, data: { roles: ['USER'] } });
+    await expect(loadAdminDocument(doc.id, user.id, env)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(read()).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await prisma.user.update({ where: { id: user.id }, data: { roles: ['ADMIN', 'USER'], disabled: true } });
+    await expect(loadAdminDocument(doc.id, user.id, env)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(read()).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await prisma.user.update({ where: { id: user.id }, data: { disabled: false } });
     await prisma.envelope.delete({ where: { id: doc.id } });
+    await expect(loadAdminDocument(doc.id, user.id, env)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await expect(read()).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await prisma.documentMeta.delete({ where: { id: doc.documentMetaId } });
     await prisma.documentData.delete({ where: { id: doc.envelopeItems[0].documentDataId } });
