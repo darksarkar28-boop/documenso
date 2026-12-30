@@ -7,3 +7,7 @@ The receiver accepts a version 1 JSON POST with an opaque tenant HMAC, UUID, UTC
 Delivery runs independently of trace sampling. Each attempt is bounded to 1.2 seconds. Transport errors, HTTP 408 and 5xx receive one retry. Redirects are refused. The dashboard counts failed deliveries, overlapping sends for one tenant and reason, and drops above 32 concurrent sends. These are best-effort alerts. The burn rate is the observed server error ratio divided by a 0.1% budget over the latest 256 authenticated requests. Submitted windows use their own target.
 
 Run the foundation Vitest suite against disposable PostgreSQL. The R07 contract starts a loopback receiver. The verification workflow also exercises a real OpenTelemetry collector with `scripts/ci/verify-studio-telemetry.ts`.
+
+### Trace replay acknowledgement
+
+Configure the OTLP/HTTP JSON receiver to return HTTP 200 with an application/json ExportTraceServiceResponse of at most 16 KiB. Empty success objects and partialSuccess warnings with zero rejected spans acknowledge the batch. Missing, malformed, oversized and partial rejection responses retain the priority batch for replay. Deduplicate retries by trace ID and span ID because the collector may have received some spans before the failure.

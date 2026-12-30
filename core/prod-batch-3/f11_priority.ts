@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@documenso/prisma';
+import { z } from 'zod';
 
 type Environment = Record<string, string | undefined>;
 type Span = Record<string, unknown>;
@@ -20,6 +21,53 @@ export const collector = (env: Environment) => {
   }
 };
 
+// A generic 200 (for example a proxy error JSON object) is not a collector
+// acknowledgement. Deleting a lease here would permanently lose those spans.
+const acknowledgement = z
+  .object({
+    partialSuccess: z
+      .object({
+        rejectedSpans: z.union([z.literal('0'), z.literal(0)]).optional(),
+        errorMessage: z.string().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+async function confirmed(response: Response) {
+  const maxBytes = 16384;
+  if (
+    response.status !== 200 ||
+    !response.body ||
+    response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+    Number(response.headers.get('content-length')) > maxBytes
+  ) {
+    await response.body?.cancel();
+    return false;
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) {
+        break;
+      }
+      size += value.byteLength;
+      if (size > maxBytes) {
+        return false;
+      }
+      chunks.push(Buffer.from(value));
+    }
+    const body = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+    return acknowledgement.safeParse(JSON.parse(body)).success;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
 export async function sendSpans(endpoint: URL, spans: Span[]) {
   let success = false;
   try {
@@ -37,17 +85,7 @@ export async function sendSpans(endpoint: URL, spans: Span[]) {
         ],
       }),
     });
-    if (response.status === 200) {
-      const result: unknown = await response.json();
-      success = Boolean(
-        result &&
-          typeof result === 'object' &&
-          (!('partialSuccess' in result) ||
-            Number((result.partialSuccess as { rejectedSpans?: unknown })?.rejectedSpans ?? 0) === 0),
-      );
-    } else {
-      await response.body?.cancel();
-    }
+    success = await confirmed(response);
   } catch {
     success = false;
   }

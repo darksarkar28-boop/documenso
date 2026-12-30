@@ -13,6 +13,7 @@ it('retains saturated priority traffic during an outage and replays it after a r
   const ref = hmacSha256Hex('studio:telemetry:v1:' + tenant, key);
   const delivered: string[] = [];
   let ready = false;
+  let invalid: string | undefined;
   let privateLeak = false;
   const server = createServer(async (req, res) => {
     let body = '';
@@ -21,6 +22,12 @@ it('retains saturated priority traffic during an outage and replays it after a r
     }
     if (!ready) {
       res.writeHead(503).end();
+      return;
+    }
+    if (invalid !== undefined) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write(invalid);
+      res.end();
       return;
     }
     if (body.includes(tenant) || body.includes(key)) {
@@ -60,6 +67,19 @@ it('retains saturated priority traffic during an outage and replays it after a r
     expect(count.total).toBe(1072);
     await prisma.$executeRaw`UPDATE documenso_f11_priority_spans SET due_at=now() WHERE tenant_ref=${ref}`;
     ready = true;
+    for (invalid of [
+      '[]',
+      '{"error":"gateway unavailable"}',
+      '{"partialSuccess":{"rejectedSpans":false}}',
+      '{"partialSuccess":{"rejectedSpans":"1"}}',
+      ' '.repeat(16384) + '{}',
+    ]) {
+      await expect(replayPriority(env, ref)).rejects.toThrow('confirm');
+      const restored = await prisma.$executeRaw`UPDATE documenso_f11_priority_spans SET due_at=now()
+        WHERE tenant_ref=${ref} AND lease IS NULL`;
+      expect(restored).toBe(1072);
+    }
+    invalid = undefined;
     for (let batch = 0; batch < 18; batch++) {
       await Promise.all([replayPriority(env, ref), replayPriority(env, ref)]);
     }
