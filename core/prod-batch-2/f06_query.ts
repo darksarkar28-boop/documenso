@@ -52,9 +52,13 @@ const validProjection = ({ id, status, version, fields, ranks }: Row) =>
       validKey(field.key) &&
       (field.visible === true ? Number.isFinite(field.value) : field.visible === false && field.value === null),
   ) &&
+  new Set(fields.map((field) => field.key)).size === fields.length &&
   Array.isArray(ranks) &&
   ranks.length <= 64 &&
-  ranks.every((rank) => rank !== null && validKey(rank.fieldKey) && Number.isFinite(rank.rrfScore));
+  ranks.every(
+    (rank) => rank !== null && validKey(rank.fieldKey) && Number.isFinite(rank.rrfScore) && rank.rrfScore >= 0,
+  ) &&
+  new Set(ranks.map((rank) => rank.fieldKey)).size === ranks.length;
 
 type Context = { principal: ProdPrincipal; secret: string; policy?: QueryPolicy };
 export interface QueryPolicy {

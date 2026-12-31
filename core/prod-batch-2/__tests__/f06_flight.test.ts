@@ -173,8 +173,25 @@ it('serves the same locked fields over REST, GraphQL and Flight and rejects malf
       await expect(read({ ...filters, after: 'bad' })).rejects.toMatchObject({ code: status.INVALID_ARGUMENT });
       await expect(read({ ...filters, documentId: 'other' })).rejects.toMatchObject({ code: status.PERMISSION_DENIED });
 
+      // Do not disclose a visible duplicate of a hidden field or let the last
+      // of two conflicting scores silently win in the federation map.
+      const visible = [{ key: 'sum', visible: true, value: 12 }];
+      const rank = { fieldKey: 'sum', rrfScore: 0.02 };
+      for (const [fields, ranks] of [
+        [[...visible, { key: 'sum', visible: false, value: null }], []],
+        [visible, [rank, { ...rank, rrfScore: 0.01 }]],
+        [visible, [{ ...rank, rrfScore: -1 }]],
+      ]) {
+        await prisma.$executeRaw`UPDATE documenso_core_f06_state_f06
+          SET payload_json=jsonb_set(jsonb_set(payload_json,'{evaluatedFields}',${JSON.stringify(fields)}::jsonb),
+            '{reciprocalRankScores}',${JSON.stringify(ranks)}::jsonb)
+          WHERE id=${recordId} AND tenant_id=${headers['x-tenant-id']}`;
+        expect((await rest()).status).toBe(503);
+        expect((await graph()).status).toBe(503);
+        await expect(read(filters)).rejects.toMatchObject({ code: status.UNAVAILABLE });
+      }
       await prisma.$executeRaw`UPDATE documenso_core_f06_state_f06
-        SET payload_json=jsonb_set(payload_json,'{evaluatedFields,0,visible}','"false"'::jsonb)
+        SET payload_json=jsonb_set(jsonb_set(payload_json,'{reciprocalRankScores}','[]'::jsonb),'{evaluatedFields,0,visible}','"false"'::jsonb)
         WHERE id=${recordId} AND tenant_id=${headers['x-tenant-id']}`;
       expect((await rest()).status).toBe(503);
       expect((await graph()).status).toBe(503);

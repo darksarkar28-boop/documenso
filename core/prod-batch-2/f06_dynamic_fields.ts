@@ -46,6 +46,9 @@ export const f06CreateSchema = z.object({
       }),
     )
     .max(64)
+    .refine((signals) => new Set(signals.map((signal) => signal.fieldKey)).size === signals.length, {
+      message: 'Supply one lexical and semantic rank pair per field',
+    })
     .default([]),
   memoryBudgetMb: z.number().int().min(16).max(512).default(128),
 });

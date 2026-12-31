@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { evaluateSafeCalculatedFields, f06CalculatedFieldSchema } from '../f06_dynamic_fields';
+import { evaluateSafeCalculatedFields, f06CalculatedFieldSchema, f06CreateSchema } from '../f06_dynamic_fields';
 
 const sum = (key: string, ...operands: string[]) => f06CalculatedFieldSchema.parse({ key, operands, operation: 'SUM' });
 it('resolves forward references without changing presentation order', () => {
@@ -24,4 +24,19 @@ it('rejects cycles, shadowing, missing operands and non-finite results', () => {
   ]) {
     expect(() => evaluateSafeCalculatedFields(formulas, { price: 10, tax: Number.MAX_VALUE })).toThrow(RangeError);
   }
+});
+
+it('requires one unambiguous rank pair per field before storing a query plan', () => {
+  const signal = { fieldKey: 'total', lexicalRank: 1, semanticRank: 2 };
+  const input = {
+    documentId: 'draft',
+    templateId: 'form',
+    fieldValues: { price: 12 },
+    calculatedFields: [sum('total', 'price')],
+    rankingSignals: [signal],
+  };
+  expect(f06CreateSchema.safeParse(input).success).toBe(true);
+  expect(f06CreateSchema.safeParse({ ...input, rankingSignals: [signal, { ...signal, lexicalRank: 9 }] }).success).toBe(
+    false,
+  );
 });
