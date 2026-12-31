@@ -1,0 +1,17 @@
+{
+  "name": "@documenso/embedded-signing-host",
+  "version": "0.1.0",
+  "description": "Host-side iframe and event handling for Documenso embedded signing",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts"
+  ],
+  "sideEffects": false
+}

@@ -1,6 +1,5 @@
 import { NEXT_PUBLIC_WEBAPP_URL } from '@documenso/lib/constants/app';
-import { hashString } from '@documenso/lib/server-only/auth/hash';
-import { alphaid } from '@documenso/lib/universal/id';
+import { deriveApiToken, generateApiToken } from '@documenso/lib/server-only/auth/hash';
 import { prisma } from '@documenso/prisma';
 import { DocumentVisibility, TeamMemberRole } from '@documenso/prisma/client';
 import { seedBlankDocument } from '@documenso/prisma/seed/documents';
@@ -13,10 +12,17 @@ const API_BASE_URL = `${WEBAPP_BASE_URL}/api/v2-beta`;
 test.describe.configure({ mode: 'parallel' });
 
 const seedApiTokenForUser = async ({ userId, teamId }: { userId: number; teamId: number }) => {
-  const token = `api_${alphaid(16)}`;
+  const token = generateApiToken();
 
   await prisma.apiToken.create({
-    data: { name: 'attachment-access-test', token: hashString(token), expires: null, userId, teamId },
+    data: {
+      name: 'attachment-access-test',
+      token: await deriveApiToken(token),
+      algorithm: 'PBKDF2_SHA512',
+      expires: null,
+      userId,
+      teamId,
+    },
   });
 
   return { token };
