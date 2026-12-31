@@ -23,3 +23,7 @@ The same disposable scale command also starts loopback HTTP and Flight servers o
 For a dedicated Linux query worker use `MALLOC_ARENA_MAX=4` on glibc and launch Node with `--max-old-space-size=192 --max-semi-space-size=12`. These constrain allocator arenas and V8 generations. Native transport buffers and the PostgreSQL process still count toward the measured total. Each projected JSON array is byte-bounded in SQL and decoded per row, including validation of the lookahead row. Index creation uses 12 MiB of maintenance work memory and the disposable session uses 4 MiB of temporary buffers. The high-water counters span fixture creation through the final failure probe.
 
 The policy adapter retries 429 and 5xx responses up to three times with jitter inside the original 300 ms deadline. A nonzero Retry-After ends the attempt without waiting. Both bitmap bits must be granted. The service rechecks local access after a remote allow so a sender disabled during the policy request cannot read fields. Provider failure returns 503 without a cached or unfiltered page.
+
+### Request scope
+
+Send each REST query parameter once. The GraphQL GET endpoint accepts a single query parameter named `query`. Repeated keys are rejected after decoding, including percent-encoded aliases. Flight requires one bearer credential and one tenant header. Repeated metadata, invalid UTF-8 and ambiguous scopes are rejected. Both document and template access are required before querying calculated fields.

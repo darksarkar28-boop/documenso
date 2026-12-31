@@ -57,10 +57,18 @@ export const createF06DynamicFieldsRoute = (deps: {
         const context = { principal: auth.principal, secret: deps.getSigningSecret(), policy: deps.policy };
         c.header('Cache-Control', 'private, no-store');
         try {
+          // A proxy and the application may disagree about which occurrence
+          // wins. Decode once and reject ambiguous scopes before authorization.
+          const params = new URL(c.req.url).searchParams;
+          const input = Object.fromEntries(params);
+          if (
+            params.size !== Object.keys(input).length ||
+            (endpoint === '/graphql' && (params.size !== 1 || !params.has('query')))
+          ) {
+            throw new QueryError(400);
+          }
           const result =
-            endpoint === '/query'
-              ? await queryPlans(c.req.query(), context)
-              : await graphqlPlans(c.req.query('query') ?? '', context);
+            endpoint === '/query' ? await queryPlans(input, context) : await graphqlPlans(input.query, context);
           return c.json(result, 200, auth.headers);
         } catch (err) {
           return c.json({ error: 'QUERY_UNAVAILABLE' }, err instanceof QueryError ? err.status : 503, auth.headers);

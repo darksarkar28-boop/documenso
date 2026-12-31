@@ -127,9 +127,9 @@ it('serves the same locked fields over REST, GraphQL and Flight and rejects malf
     const meta = new Metadata();
     meta.add('authorization', headers.authorization);
     meta.add('x-tenant-id', headers['x-tenant-id']);
-    const read = async (input: Record<string, string>) => {
+    const read = async (input: Record<string, string>, credentials = meta) => {
       const parts: Buffer[] = [];
-      const stream = client.doGet({ ticket: Buffer.from(JSON.stringify(input)) }, meta);
+      const stream = client.doGet({ ticket: Buffer.from(JSON.stringify(input)) }, credentials);
       for await (const item of stream) {
         const frame = item as Frame;
         expect(JSON.parse(frame.appMetadata.toString()).next).toBeNull();
@@ -157,6 +157,46 @@ it('serves the same locked fields over REST, GraphQL and Flight and rejects malf
         ],
       });
       expect(await result.json()).toEqual({ data: { plans: data } });
+      const parameters = new URLSearchParams(filters);
+      for (const key of ['documentId', 'templateId', 'status', 'limit', 'after']) {
+        for (const encoded of [key, '%' + key.charCodeAt(0).toString(16) + key.slice(1)]) {
+          const query = new URLSearchParams(parameters);
+          query.set(key, filters[key] ?? (key === 'limit' ? '1' : key === 'status' ? 'LOCKED' : 'invalid'));
+          const ambiguous = await route.request(path + '/query?' + query + '&' + encoded + '=foreign', { headers });
+          expect(ambiguous.status).toBe(400);
+          expect(await ambiguous.json()).toEqual({ error: 'QUERY_UNAVAILABLE' });
+        }
+      }
+      for (const extra of ['query=bad', '%71uery=bad', 'documentId=foreign', 'tenantId=other']) {
+        expect(
+          (await route.request(path + '/graphql?query=' + encodeURIComponent(gql) + '&' + extra, { headers })).status,
+        ).toBe(400);
+      }
+      for (const name of ['x-tenant-id', 'authorization']) {
+        const duplicate = meta.clone();
+        // The HTTP/2 client disallows duplicate authorization entries.
+        // Exercise the joined wire value a proxy would actually forward.
+        if (name === 'authorization') {
+          duplicate.set(name, headers[name] + ', ' + headers[name]);
+        } else {
+          duplicate.add(name, headers[name]);
+        }
+        await expect(read(filters, duplicate)).rejects.toMatchObject({ code: status.UNAUTHENTICATED });
+      }
+      // Mutate both identifiers, independently, on the same signed session.
+      for (const key of ['documentId', 'templateId']) {
+        for (const suffix of ['-foreign', '.1', '_0', 'z']) {
+          const scoped = { ...filters, [key]: filters[key] + suffix };
+          const res = await route.request(path + '/query?' + new URLSearchParams(scoped), { headers });
+          expect(res.status).toBe(404);
+          expect(await res.json()).toEqual({ error: 'QUERY_UNAVAILABLE' });
+          const otherQuery = gql.replace('"' + filters[key] + '"', '"' + scoped[key] + '"');
+          const result = await route.request(path + '/graphql?query=' + encodeURIComponent(otherQuery), { headers });
+          expect(result.status).toBe(404);
+          expect(await result.json()).toEqual({ error: 'QUERY_UNAVAILABLE' });
+          await expect(read(scoped)).rejects.toMatchObject({ code: status.PERMISSION_DENIED });
+        }
+      }
       for (const repeated of [
         'fields{key} copy:fields{value}',
         'fields{key repeated:key}',

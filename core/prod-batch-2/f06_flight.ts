@@ -56,12 +56,20 @@ export async function startFormulaFlight(app: Hono, credentials: ServerCredentia
       const reject = (code: number) => call.emit('error', { code, details: 'Formula query unavailable' });
       const auth = call.metadata.get('authorization'),
         tenant = call.metadata.get('x-tenant-id');
-      if (auth.length !== 1 || tenant.length !== 1 || !String(auth[0]).startsWith('Bearer ')) {
+      if (
+        auth.length !== 1 ||
+        tenant.length !== 1 ||
+        typeof auth[0] !== 'string' ||
+        !/^Bearer [^,\s]+$/.test(auth[0]) ||
+        typeof tenant[0] !== 'string' ||
+        !tenant[0] ||
+        tenant[0].includes(',')
+      ) {
         return reject(status.UNAUTHENTICATED);
       }
       let params;
       try {
-        const filters = JSON.parse(call.request.ticket.toString('utf8'));
+        const filters = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(call.request.ticket));
         if (
           !filters ||
           typeof filters !== 'object' ||
