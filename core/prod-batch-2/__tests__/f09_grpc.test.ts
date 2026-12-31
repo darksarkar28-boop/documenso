@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import {
   checkSpicePermission,
   createSpiceReader,
+  envelopeWriteDecision,
   spiceObject,
 } from '../../../auth/rebac/r22_authzed_rebac_tenant_isolation_adapter';
 
@@ -59,7 +60,8 @@ it('requires a successful unary OWN-19 decision and never reuses a read to autho
     const bytes = Buffer.from(
       JSON.stringify({
         permissionship: mode === 'deny' ? 'PERMISSIONSHIP_NO_PERMISSION' : 'PERMISSIONSHIP_HAS_PERMISSION',
-        checkedAt: { token: 'revision1' },
+        checkedAt: { token: 'revision1', ...(mode === 'mixed-token' ? { stale: true } : {}) },
+        ...(mode === 'contradiction' ? { allowed: false } : {}),
       }),
     );
     const frame = Buffer.alloc(5);
@@ -141,6 +143,35 @@ it('requires a successful unary OWN-19 decision and never reuses a read to autho
     expect(fresh).toMatchObject({ status: 200, body: { allowed: false } });
     expect(calls).toHaveLength(29);
     expect(probes).toEqual([false, false]);
+    const live = {
+      ...env,
+      DOCUMENSO_PROD_FEATURES: 'R33-F09',
+      DOCUMENSO_PROD_TENANTS_R33_F09: 'west',
+      DOCUMENSO_PROD_SIGNING_SECRET: secret,
+    };
+    const document = { id: 'doc', type: 'DOCUMENT', team: { organisationId: 'west' } };
+    expect(await envelopeWriteDecision(document, 3, {})).toBe('LOCAL');
+    for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(await envelopeWriteDecision(document, id, live)).toBe('DENIED');
+    }
+    expect(await envelopeWriteDecision({ ...document, type: 'UNKNOWN' }, 3, live)).toBe('DENIED');
+    expect(await envelopeWriteDecision(document, 3, { ...live, NEXTAUTH_SECRET: token })).toBe('UNAVAILABLE');
+    expect(calls).toHaveLength(29);
+    for (mode of ['contradiction', 'mixed-token']) {
+      expect(await envelopeWriteDecision(document, 3, live)).toBe('UNAVAILABLE');
+    }
+    mode = 'allow';
+    expect(await envelopeWriteDecision(document, 3, live)).toBe('ALLOWED');
+    expect(calls.at(-1)).toMatchObject({
+      resource: spiceObject('west', 'envelope', 'doc'),
+      subject: { object: spiceObject('west', 'user', '3') },
+      permission: 'editor',
+      consistency: { fullyConsistent: true },
+    });
+    mode = 'deny';
+    expect(await envelopeWriteDecision({ ...document, type: 'TEMPLATE' }, 3, live)).toBe('DENIED');
+    expect(calls.at(-1)).toMatchObject({ resource: spiceObject('west', 'template', 'doc') });
+    expect(calls).toHaveLength(33);
   } finally {
     server.close();
   }

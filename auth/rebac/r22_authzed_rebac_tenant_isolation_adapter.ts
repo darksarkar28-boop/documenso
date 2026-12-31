@@ -24,7 +24,7 @@ export const spiceObject = (tenantId: string, objectType: string, id: string) =>
 });
 
 // Limit decoded bytes even if the gateway omits Content-Length.
-async function readDecision(response: Response) {
+async function readDecision(response: Response, owner: boolean) {
   const limit = 16 * 1024;
   if (
     !response.ok ||
@@ -50,7 +50,9 @@ async function readDecision(response: Response) {
       }
       chunks.push(Buffer.from(value));
     }
-    return answer.parse(JSON.parse(Buffer.concat(chunks).toString()));
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+    const schema = owner ? answer.extend({ checkedAt: answer.shape.checkedAt.strict() }).strict() : answer;
+    return schema.parse(JSON.parse(text));
   } finally {
     await reader.cancel().catch(() => undefined);
   }
@@ -116,7 +118,7 @@ export const checkSpicePermission = async (
 ) => {
   const unavailable = { status: 503 as const, body: { allowed: false, reason: 'PROVIDER_UNAVAILABLE' } };
   const secret = env.DOCUMENSO_SPICEDB_TOKEN;
-  if (!secret || secret.trim().length < 32 || secret === signingSecret) {
+  if (!secret || !/^[!-~]{32,512}$/.test(secret) || secret === signingSecret || secret === env.NEXTAUTH_SECRET) {
     return unavailable;
   }
   try {
@@ -198,7 +200,7 @@ export const checkSpicePermission = async (
         await response.body?.cancel();
         return failed();
       }
-      const result = await readDecision(response).catch(() => null);
+      const result = await readDecision(response, transport === 'grpc-json').catch(() => null);
       if (!result) {
         return unavailable;
       }
