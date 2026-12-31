@@ -27,3 +27,5 @@ The policy adapter retries 429 and 5xx responses up to three times with jitter i
 ### Request scope
 
 Send each REST query parameter once. The GraphQL GET endpoint accepts a single query parameter named `query`. Repeated keys are rejected after decoding, including percent-encoded aliases. Flight requires one bearer credential and one tenant header. Repeated metadata, invalid UTF-8 and ambiguous scopes are rejected. Both document and template access are required before querying calculated fields.
+
+The mounted policy client counts failed lookups per tenant, including malformed and timed-out decisions. Five failures in a rolling 30 seconds stop outbound policy traffic for 15 seconds. Retries count once per lookup. A valid denial is a decision and does not count as an outage. The first request after cooldown sends one anonymous GET to /healthz on the configured origin within the original 300 ms budget. A successful probe allows a new scoped policy check. The probe cannot grant access. A failed probe starts another 15 seconds of cooldown. Other tenants use independent circuits. Never reuse the session secret or Studio signing secret as a policy credential.

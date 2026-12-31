@@ -167,6 +167,11 @@ it('serves the same locked fields over REST, GraphQL and Flight and rejects malf
           expect(await ambiguous.json()).toEqual({ error: 'QUERY_UNAVAILABLE' });
         }
       }
+      for (const malformed of ['{plans(', 'x'.repeat(4097), '{plans' + ' {id}'.repeat(181) + '}']) {
+        const response = await route.request(path + '/graphql?query=' + encodeURIComponent(malformed), { headers });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ error: 'QUERY_UNAVAILABLE' });
+      }
       for (const extra of ['query=bad', '%71uery=bad', 'documentId=foreign', 'tenantId=other']) {
         expect(
           (await route.request(path + '/graphql?query=' + encodeURIComponent(gql) + '&' + extra, { headers })).status,
@@ -315,5 +320,87 @@ it('intersects live sender and policy grants even when the sender is revoked dur
   } finally {
     server.closeAllConnections();
     server.close();
+  }
+});
+
+it('isolates R22 outages, probes once without credentials and still requires fresh scope after recovery', async () => {
+  const token = randomBytes(32).toString('hex');
+  const probes: (string | undefined)[] = [];
+  const calls: string[] = [];
+  let healthy = false;
+  const service = createServer(async (req, res) => {
+    if (req.method === 'GET' && req.url === '/healthz') {
+      probes.push(req.headers.authorization);
+      res.writeHead(healthy ? 204 : 503).end();
+      return;
+    }
+    if (req.method !== 'POST' || req.url !== '/policy' || req.headers.authorization !== 'Bearer ' + token) {
+      res.writeHead(401).end();
+      return;
+    }
+    let body = '';
+    for await (const chunk of req) {
+      body += chunk;
+    }
+    const { tenantId, actorId, ids } = JSON.parse(body);
+    calls.push(tenantId);
+    if (!healthy && tenantId === 'north') {
+      res.writeHead(503, { 'retry-after': '1' }).end();
+      return;
+    }
+    res
+      .writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify({ tenantId, actorId, ids, bitmap: tenantId === 'north' ? 1 : 3 }));
+  });
+  service.listen(0, '127.0.0.1');
+  await once(service, 'listening');
+  try {
+    const address = service.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Missing loopback address');
+    }
+    let time = 100;
+    const env = {
+      DOCUMENSO_F06_POLICY_URL: 'http://127.0.0.1:' + address.port + '/policy',
+      DOCUMENSO_F06_POLICY_TOKEN: token,
+    };
+    expect(() => queryPolicy({ ...env, NEXTAUTH_SECRET: token })).toThrow();
+    for (const endpoint of ['http://example.org', 'https://user:pass@host.test', 'https://host.test/?secret=x']) {
+      expect(() => queryPolicy({ ...env, DOCUMENSO_F06_POLICY_URL: endpoint })).toThrow(
+        'Invalid query policy endpoint',
+      );
+    }
+    const policy = queryPolicy(env, () => time);
+    if (!policy) {
+      throw new Error('Expected a configured policy');
+    }
+    const lookup = (tenantId: string) => policy.bitmap({ tenantId, actorId: '2' } as ProdPrincipal, ['doc', 'tpl']);
+    await expect(lookup('north')).rejects.toThrow();
+    time += 30000;
+    for (let i = 0; i < 5; i++) {
+      await expect(lookup('north')).rejects.toThrow('Invalid policy response');
+    }
+    time += 14999;
+    await expect(lookup('north')).rejects.toThrow('circuit open');
+    expect(calls).toHaveLength(6);
+    expect(await lookup('south')).toBe(3);
+    time++;
+    await expect(lookup('north')).rejects.toThrow('probe failed');
+    healthy = true;
+    time += 14999;
+    await expect(lookup('north')).rejects.toThrow('circuit open');
+    time++;
+    const first = lookup('north');
+    await expect(lookup('north')).rejects.toThrow('circuit open');
+    expect(await first).toBe(1);
+    expect(probes).toEqual([undefined, undefined]);
+    expect(calls.slice(6)).toEqual(['south', 'north']);
+    for (let i = 0; i < 6; i++) {
+      expect(await lookup('north')).toBe(1);
+    }
+    expect(probes).toHaveLength(2);
+  } finally {
+    service.closeAllConnections();
+    service.close();
   }
 });

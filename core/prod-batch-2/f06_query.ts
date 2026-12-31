@@ -99,13 +99,22 @@ const readDecision = async (res: Response): Promise<unknown> => {
   }
 };
 
-export const queryPolicy = (env: Record<string, string | undefined>): QueryPolicy | undefined => {
+export const queryPolicy = (
+  env: Record<string, string | undefined>,
+  now: () => number = Date.now,
+): QueryPolicy | undefined => {
   const endpoint = env.DOCUMENSO_F06_POLICY_URL;
   const key = env.DOCUMENSO_F06_POLICY_TOKEN;
   if (!endpoint && !key) {
     return;
   }
-  if (!endpoint || !key || key.trim().length < 32 || key === env.DOCUMENSO_PROD_SIGNING_SECRET) {
+  if (
+    !endpoint ||
+    !key ||
+    !/^[!-~]{32,512}$/.test(key) ||
+    key === env.DOCUMENSO_PROD_SIGNING_SECRET ||
+    key === env.NEXTAUTH_SECRET
+  ) {
     throw Error('Invalid query policy configuration');
   }
   const url = new URL(endpoint);
@@ -118,12 +127,56 @@ export const queryPolicy = (env: Record<string, string | undefined>): QueryPolic
   ) {
     throw Error('Invalid query policy endpoint');
   }
+  type Circuit = { failures: number[]; retryAt: number; probing: boolean };
+  const circuits = new Map<string, Circuit>();
+  const failed = (tenantId: string) => {
+    const time = now();
+    const circuit: Circuit = circuits.get(tenantId) ?? { failures: [], retryAt: 0, probing: false };
+    if (circuit.retryAt) {
+      return;
+    }
+    circuit.failures = circuit.failures.filter((at) => time - at < 30000);
+    circuit.failures.push(time);
+    if (circuit.failures.length >= 5) {
+      circuit.retryAt = time + 15000;
+    }
+    circuits.delete(tenantId);
+    if (circuits.size >= 1024) {
+      const oldest = circuits.keys().next().value;
+      if (oldest !== undefined) {
+        circuits.delete(oldest);
+      }
+    }
+    circuits.set(tenantId, circuit);
+  };
   return {
     async bitmap({ tenantId, actorId }, ids) {
+      const circuit = circuits.get(tenantId);
+      if (circuit?.retryAt && (circuit.probing || now() < circuit.retryAt)) {
+        throw new Error('R22 policy circuit open');
+      }
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const request = (async () => {
+          if (circuit?.retryAt) {
+            circuit.probing = true;
+            try {
+              const probe = await fetch(new URL('/healthz', url), {
+                signal: controller.signal,
+                redirect: 'error',
+                cache: 'no-store',
+              });
+              await probe.body?.cancel();
+              if (!probe.ok || controller.signal.aborted) {
+                throw new Error('R22 policy probe failed');
+              }
+              circuits.delete(tenantId);
+            } finally {
+              circuit.probing = false;
+              circuit.retryAt = now() + 15000;
+            }
+          }
           const body = JSON.stringify({ tenantId, actorId, ids, permission: 'read' });
           const send = () =>
             fetch(url, {
@@ -161,6 +214,9 @@ export const queryPolicy = (env: Record<string, string | undefined>): QueryPolic
           }, 300);
         });
         return await Promise.race([request, deadline]);
+      } catch (error) {
+        failed(tenantId);
+        throw error;
       } finally {
         if (timer) {
           clearTimeout(timer);
