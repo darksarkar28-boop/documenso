@@ -71,7 +71,13 @@ it('calibrates only verified field declarations, preserves replays and falls bac
   const secret = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const inputs: Query[] = [];
   let mode = 'ok';
+  const probes: boolean[] = [];
   const server = createServer(async (req, res) => {
+    if (req.url === '/healthz') {
+      probes.push(Boolean(req.headers.authorization));
+      res.writeHead(mode === 'ok' ? 204 : 503).end();
+      return;
+    }
     if (req.method !== 'POST' || req.headers.authorization !== 'Bearer ' + token) {
       res.writeHead(403).end();
       return;
@@ -83,6 +89,10 @@ it('calibrates only verified field declarations, preserves replays and falls bac
     const input = JSON.parse(data) as Query;
     inputs.push(input);
     res.setHeader('Content-Type', 'application/json');
+    if (mode === 'busy') {
+      res.writeHead(429, { 'retry-after': '60' }).end();
+      return;
+    }
     if (mode === 'offline') {
       res.writeHead(503).end();
       return;
@@ -214,13 +224,93 @@ it('calibrates only verified field declarations, preserves replays and falls bac
     expect(p95(local)).toBeLessThan(35);
     const degraded: number[] = [];
     for (mode of ['offline', 'invalid', 'oversize', 'redirect', 'timeout', 'stalled-body']) {
+      // Each outage must reach the receiver even after earlier failures.
+      const isolated = r38FieldScorer(env);
+      const requests = inputs.length;
       const started = performance.now();
-      expect(await assessFields(scorer, tenantId, fields, fallback)).toEqual(fallback);
+      expect(await assessFields(isolated, tenantId, fields, fallback)).toEqual(fallback);
       const elapsed = performance.now() - started;
+      expect(inputs.length - requests, mode).toBe(mode === 'offline' ? 4 : 1);
       degraded.push(elapsed);
       expect(elapsed, mode).toBeLessThan(500);
     }
+    let clock = 1000;
+    const recovering = r38FieldScorer(env, () => clock);
+    mode = 'busy';
+    const initial = inputs.length;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect(await assessFields(recovering, tenantId, fields, fallback)).toEqual(fallback);
+    }
+    expect(inputs.length - initial).toBe(5);
+    mode = 'ok';
+    expect((await assessFields(recovering, other, fields, fallback)).complianceScore).toBe(0.9);
+    const offline: number[] = [];
+    const types = ['signature', 'text', 'date', 'checkbox', 'number'] as const;
+    let compliant = 0;
+    const calibrated = r38FieldScorer(env);
+    let grounded = 0;
+    for (let sample = 1; sample <= 50; sample++) {
+      const structuredOutputFields = Array.from({ length: sample }, (_, i) => ({
+        key: 'field_' + i,
+        type: types[i % types.length],
+        required: i % 2 === 0,
+      }));
+      const started = performance.now();
+      const parsed = f04CreateSchema.parse({ ...request, structuredOutputFields });
+      const validated = validateEmbeddedSdkConfig(parsed);
+      if (!validated.ok) {
+        throw new Error('Expected valid declarations');
+      }
+      const assessment = await assessFields(recovering, tenantId, parsed.structuredOutputFields, validated);
+      offline.push(performance.now() - started);
+      expect(assessment).toEqual(fallback);
+      const external = await assessFields(calibrated, other, parsed.structuredOutputFields, validated);
+      const evidence = external.grounding;
+      if (
+        external.calibrationApplied &&
+        evidence?.length === sample &&
+        evidence.every(
+          (span, i) =>
+            span.confidence === 0.75 &&
+            span.end - span.start === JSON.stringify(parsed.structuredOutputFields[i]).length,
+        )
+      ) {
+        grounded++;
+      }
+      if (assessment.complianceScore === 1 && !assessment.calibrationApplied && !assessment.grounding) {
+        compliant++;
+      }
+    }
+    expect(inputs.length - initial).toBe(56);
+    expect(grounded / offline.length).toBeGreaterThan(0.95);
+    expect(compliant / offline.length).toBeGreaterThan(0.95);
+    const offlineP95 = offline.sort((a, b) => a - b)[Math.ceil(offline.length * 0.95) - 1];
+    expect(offlineP95).toBeLessThan(35);
+    clock += 15000;
+    mode = 'busy';
+    expect(await assessFields(recovering, tenantId, fields, fallback)).toEqual(fallback);
+    mode = 'ok';
+    clock += 14999;
+    expect(await assessFields(recovering, tenantId, fields, fallback)).toEqual(fallback);
+    clock++;
+    const [fresh, concurrent] = await Promise.all([
+      assessFields(recovering, tenantId, fields, fallback),
+      assessFields(recovering, tenantId, fields, fallback),
+    ]);
+    expect(concurrent).toEqual(fallback);
+    expect(fresh.complianceScore).toBe(0.9);
+    expect(probes).toEqual([false, false]);
     if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(
+        process.env.GITHUB_STEP_SUMMARY,
+        'R33-F04 open-circuit parse, validation and assessment P95 ' +
+          offlineP95.toFixed(3) +
+          ' ms, compliant local assessments ' +
+          compliant +
+          '/50, grounded loopback responses ' +
+          grounded +
+          '/50.\n',
+      );
       appendFileSync(
         process.env.GITHUB_STEP_SUMMARY,
         'R33-F04 local validation P95 ' +
