@@ -57,7 +57,8 @@ it('retains saturated priority traffic during an outage and replays it after a r
         observer.observe(tenant, 'GET', 200, 1300);
       }
     }
-    await expect.poll(() => observer.snapshot(tenant).retained, { timeout: 12000 }).toBe(1072);
+    await observer.drain();
+    expect(observer.snapshot(tenant).retained).toBe(1072);
     expect(observer.snapshot(tenant).storageFailures).toBe(0);
     expect(await replayPriority(env, randomUUID())).toBe(0);
     await expect(replayPriority(env, ref)).rejects.toThrow('confirm');

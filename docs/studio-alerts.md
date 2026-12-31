@@ -11,3 +11,7 @@ Run the foundation Vitest suite against disposable PostgreSQL. The R07 contract 
 ### Trace replay acknowledgement
 
 Configure the OTLP/HTTP JSON receiver to return HTTP 200 with an application/json ExportTraceServiceResponse of at most 16 KiB. Empty success objects and partialSuccess warnings with zero rejected spans acknowledge the batch. Missing, malformed, oversized and partial rejection responses retain the priority batch for replay. Deduplicate retries by trace ID and span ID because the collector may have received some spans before the failure.
+
+### CPU and delivery benchmark
+
+Run `CI=true node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-telemetry-cpu.ts --disposable` with a migrated loopback PostgreSQL database. After warm-up, four groups of 1,024 authenticated list requests establish the process CPU baseline with external exports disabled. The observer replays each group of measured durations with one injected server error per group. CPU measurement includes trace delivery, the local receiver, an initial failed alert and its successful retry, and a final drain of pending work. The test checks delivery counts and requires observer CPU below 1.5% of baseline. This workload measures a batched trace burst. Sparse traffic and sustained collector outages require separate measurements.

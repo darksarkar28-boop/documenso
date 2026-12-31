@@ -99,7 +99,7 @@ export function alertDispatcher(sink: AlertSink | undefined) {
       status,
       durationMs: Math.round(durationMs),
     };
-    void Promise.resolve()
+    return Promise.resolve()
       .then(() => sink.send(alert))
       .then(
         () => {

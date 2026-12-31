@@ -66,6 +66,16 @@ export const createObserver = (env: Environment, secret: () => string) => {
     return entry;
   }
   const queue: Queued[] = [];
+  const pending = new Set<Promise<unknown>>();
+  const track = (work?: Promise<unknown>) => {
+    if (work !== undefined) {
+      pending.add(work);
+      void work.then(
+        () => pending.delete(work),
+        () => pending.delete(work),
+      );
+    }
+  };
   const persist = async (items: Queued[]) => {
     if (!items.length) {
       return;
@@ -121,7 +131,7 @@ export const createObserver = (env: Environment, secret: () => string) => {
     window.nextSample = (window.nextSample + 1) % 256;
     const reason = windowBreach ?? (status >= 500 ? 'service-error' : duration >= 1000 ? 'slow-request' : undefined);
     if (reason) {
-      notify(id, reason, status, duration, window);
+      track(notify(id, reason, status, duration, window));
     }
     if (!endpoint) {
       return;
@@ -167,7 +177,7 @@ export const createObserver = (env: Environment, secret: () => string) => {
       },
     };
     if (!reserved) {
-      void persist([item]);
+      track(persist([item]));
       return;
     }
     queue.push(item);
@@ -175,12 +185,12 @@ export const createObserver = (env: Environment, secret: () => string) => {
       if (queue.length >= 32) {
         clearTimeout(scheduled);
         scheduled = undefined;
-        void flush();
+        track(flush());
       } else if (!scheduled) {
         // Coalesce sparse samples without delaying the observed request.
         scheduled = setTimeout(() => {
           scheduled = undefined;
-          void flush();
+          track(flush());
         }, 25);
       }
     }
@@ -213,5 +223,15 @@ export const createObserver = (env: Environment, secret: () => string) => {
       updatedAt: window.updated ? new Date(window.updated).toISOString() : null,
     };
   };
-  return { observe, snapshot };
+  // After admission stops, flush sparse batches and include overflow writes
+  // and alert retries in the completion boundary.
+  const drain = async () => {
+    clearTimeout(scheduled);
+    scheduled = undefined;
+    if (!flushing && queue.length) {
+      track(flush());
+    }
+    await Promise.all([...pending]);
+  };
+  return { observe, snapshot, drain };
 };
