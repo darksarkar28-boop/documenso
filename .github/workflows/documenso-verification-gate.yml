@@ -137,6 +137,21 @@ jobs:
           npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
 
+      - name: Enforce F13 unit coverage on the service and API
+        shell: bash
+        run: |
+          set -euo pipefail
+          coverage_root="$(mktemp -d "$RUNNER_TEMP/F13-coverage.XXXXXX")"
+          test "$(node -p "require('vitest/package.json').version")" = 4.1.12
+          npm install --prefix "$coverage_root" --no-fund --no-audit --ignore-scripts --package-lock=false @vitest/coverage-v8@4.1.12 vitest@4.1.12
+          ln -sT "$coverage_root/node_modules/@vitest/coverage-v8" node_modules/@vitest/coverage-v8
+          trap 'unlink node_modules/@vitest/coverage-v8' EXIT
+          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --silent --no-file-parallelism --config core/prod-foundation/vitest.config.ts --coverage.enabled --coverage.provider=v8 --coverage.include='core/prod-batch-3/f13_*.ts' --coverage.include='apps/remix/server/api/prod-batch-3/f13-*.ts' --coverage.thresholds.lines=85 --coverage.thresholds.statements=85 --coverage.reportsDirectory="$coverage_root/report" --coverage.reporter=text --coverage.reporter=json-summary
+          node -e 'const {total}=require(process.argv[1]); if (!(total.lines.total>0 && total.statements.total>0)) throw Error("Missing F13 coverage")' "$coverage_root/report/coverage-summary.json"
+
+      - name: Verify durable event enqueue latency
+        run: CI=true node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-cloudevent-enqueue.ts --disposable
+
       - name: Enforce F04 unit coverage on the service and API
         shell: bash
         run: |
