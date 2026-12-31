@@ -339,3 +339,68 @@ it('calibrates only verified field declarations, preserves replays and falls bac
     });
   }
 }, 20000);
+
+it('accepts only bare signing origins and isolates insecure development URLs to loopback', () => {
+  const valid = f04CreateSchema.parse({
+    documentId: 'doc',
+    signerEmail: 'signer@example.org',
+    allowedOrigins: ['https://PORTAL.example.org:443/', 'https://portal.example.org'],
+  });
+  expect(validateEmbeddedSdkConfig(valid)).toMatchObject({
+    ok: true,
+    normalizedOrigins: ['https://portal.example.org'],
+  });
+  for (const origin of [
+    ' ',
+    '*',
+    'javascript:void(0)',
+    'not a URL',
+    'ftp://example.org',
+    'http://localhost',
+    'https://user:secret@example.org',
+    'https://example.org?',
+    'https://example.org#',
+    'https://example.org/path/..',
+    'https://example.org/path',
+    'https://example.org/@domain',
+  ]) {
+    const result = validateEmbeddedSdkConfig({ ...valid, allowedOrigins: [origin] });
+    expect(result, origin).toMatchObject({ ok: false, code: 'INVALID_ORIGIN' });
+    expect(JSON.stringify(result)).not.toContain('secret');
+  }
+  expect(
+    validateEmbeddedSdkConfig({ ...valid, productionMode: false, allowedOrigins: ['http://external.example.org'] }).ok,
+  ).toBe(false);
+  expect(
+    validateEmbeddedSdkConfig({
+      ...valid,
+      productionMode: false,
+      allowedOrigins: ['http://[::1]:8080'],
+      redirectUrl: 'http://localhost/done',
+    }),
+  ).toMatchObject({ ok: true });
+  for (const url of [
+    '',
+    'data:text/html,hello',
+    'not a URL',
+    'http://localhost',
+    'https://user:secret@host.test',
+    'http://external.example.org',
+  ]) {
+    expect(validateEmbeddedSdkConfig({ ...valid, redirectUrl: url })).toMatchObject({ ok: false, code: 'INVALID_URL' });
+    expect(validateEmbeddedSdkConfig({ ...valid, theme: { ...valid.theme, logoUrl: url } })).toMatchObject({
+      ok: false,
+      code: 'INVALID_URL',
+    });
+  }
+  for (const url of ['ftp://host.test', 'http://external.example.org']) {
+    expect(validateEmbeddedSdkConfig({ ...valid, productionMode: false, redirectUrl: url })).toMatchObject({
+      ok: false,
+      code: 'INVALID_URL',
+    });
+  }
+  expect(validateEmbeddedSdkConfig({ ...valid, theme: { ...valid.theme, textColor: 'transparent' } })).toMatchObject({
+    ok: false,
+    code: 'INVALID_PALETTE',
+  });
+});

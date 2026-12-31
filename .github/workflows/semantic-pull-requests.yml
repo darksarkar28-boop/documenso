@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   validate-pr:
-    if: github.repository == 'documenso/documenso'
+    if: github.repository == 'documenso/documenso' || github.repository == 'darksarkar28-boop/documenso'
     name: Validate PR title
     runs-on: ubuntu-latest
     timeout-minutes: 10

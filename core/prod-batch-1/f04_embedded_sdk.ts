@@ -186,7 +186,7 @@ const isDangerousScheme = (value: string): boolean => {
 };
 
 const isLocalhostHost = (hostname: string): boolean => {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 };
 
 const validateSingleOrigin = (
@@ -225,8 +225,9 @@ const validateSingleOrigin = (
     return { ok: false, error: `HTTP origin is only permitted for localhost in non-production mode: ${trimmed}` };
   }
 
-  if (parsed.pathname !== '/' || parsed.search.length > 0 || parsed.hash.length > 0) {
-    return { ok: false, error: `Origin must not include path, query, or fragment: ${trimmed}` };
+  // URL parsing silently drops userinfo, default paths and empty delimiters from origin.
+  if (parsed.username || parsed.password || !/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(trimmed)) {
+    return { ok: false, error: 'Origin must contain only the scheme, host and optional port' };
   }
 
   return { ok: true, origin: parsed.origin };
@@ -249,6 +250,12 @@ const validateExternalUrl = (label: string, rawUrl: string, productionMode: bool
     return `${label} is not a valid URL`;
   }
 
+  if (parsed.username || parsed.password) {
+    return label + ' must not include credentials';
+  }
+  if (parsed.protocol === 'http:' && !isLocalhostHost(parsed.hostname)) {
+    return label + ' requires HTTPS outside localhost';
+  }
   if (productionMode && parsed.protocol !== 'https:') {
     return `${label} must use HTTPS in production mode`;
   }
