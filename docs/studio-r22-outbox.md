@@ -21,3 +21,9 @@ Permission checks allow 1.5 seconds per attempt and five seconds total. A 429 or
 ### Permission gateway recovery
 
 Expose an unauthenticated, non-redirecting GET `/healthz` on the configured SpiceDB gateway origin. Five failed transport calls (including exhausted 429 or 5xx responses) within 30 seconds open a per-process circuit for that tenant and gateway. Retries count once. A degraded gateway fails closed. After 15 seconds one request can probe without credentials. A successful 2xx probe permits a fresh permission check. Only that decision can authorize the write. A failed probe extends the cooldown by 15 seconds. The process retains at most 4,096 circuits.
+
+### OWN-19 gateway transport
+
+The default `DOCUMENSO_SPICEDB_TRANSPORT=http` preserves the SpiceDB HTTP gateway. Set `DOCUMENSO_SPICEDB_TRANSPORT=grpc-json` only for a gateway exposing unary `/contracts.auth.rebac.grpc.v1.PermissionsService/CheckPermission` over HTTP/2 with the `application/grpc+json` codec. This is an opt-in gateway contract. A native binary protobuf-only endpoint needs a compatible gateway. Supply the same origin and dedicated token described above, and serve the recovery endpoint on that origin.
+
+The input carries consistency, resource, permission and subject. Both transports use identical tenant-scoped identifiers, bearer credentials and ZedToken rules. The response requires exactly one uncompressed permissionship and checkedAt JSON message, at most 16 KiB, and a successful gRPC status trailer. Resource exhaustion and unavailability use the existing retry budget. A transport change invalidates cached authorizations. A malformed reply or an unknown transport fails closed without falling through to a different protocol.

@@ -2,6 +2,7 @@ import { setTimeout as backoff } from 'node:timers/promises';
 import { z } from 'zod';
 import { computePayloadHash } from '../../core/prod-batch-1/shared_primitives';
 import { isFeatureEnabled } from '../../core/prod-foundation/feature-access';
+import { type PermissionRequest, requestOwnerDecision } from './own19-grpc';
 
 export type SpiceEnvironment = Record<string, string | undefined>;
 export const validZedToken = (value: string) => !value.includes(',') && /^[!-~]{1,4096}$/.test(value);
@@ -121,8 +122,12 @@ export const checkSpicePermission = async (
     ) {
       return unavailable;
     }
+    const transport = env.DOCUMENSO_SPICEDB_TRANSPORT ?? 'http';
+    if (transport !== 'http' && transport !== 'grpc-json') {
+      return unavailable;
+    }
     const deadline = AbortSignal.timeout(5000);
-    const key = computePayloadHash({ tenantId, origin: url.origin });
+    const key = computePayloadHash({ tenantId, origin: url.origin, transport });
     const circuit = circuits.get(key);
     if (circuit?.retryAt && !(await recoverGateway(url, circuit, now, deadline))) {
       return unavailable;
@@ -149,22 +154,26 @@ export const checkSpicePermission = async (
       circuits.set(key, current);
       return unavailable;
     };
-    const send = () =>
-      fetch(new URL('/v1/permissions/check', url), {
+    const input: PermissionRequest = {
+      consistency:
+        relation === 'viewer' && minimumToken ? { atLeastAsFresh: { token: minimumToken } } : { fullyConsistent: true },
+      resource: spiceObject(tenantId, namespace, objectId),
+      permission: relation,
+      subject: { object: spiceObject(tenantId, subjectType, subjectId) },
+    };
+    const send = () => {
+      const signal = AbortSignal.any([deadline, AbortSignal.timeout(1500)]);
+      if (transport === 'grpc-json') {
+        return requestOwnerDecision(url, secret, input, signal);
+      }
+      return fetch(new URL('/v1/permissions/check', url), {
         method: 'POST',
-        signal: AbortSignal.any([deadline, AbortSignal.timeout(1500)]),
+        signal,
         redirect: 'error',
         headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          consistency:
-            relation === 'viewer' && minimumToken
-              ? { atLeastAsFresh: { token: minimumToken } }
-              : { fullyConsistent: true },
-          resource: spiceObject(tenantId, namespace, objectId),
-          permission: relation,
-          subject: { object: spiceObject(tenantId, subjectType, subjectId) },
-        }),
+        body: JSON.stringify(input),
       });
+    };
     try {
       let response = await send();
       for (let retry = 0; retry < 3 && (response.status === 429 || response.status >= 500); retry++) {
@@ -222,6 +231,7 @@ export const createSpiceReader = (now = Date.now) => {
       check,
       revision,
       origin: env.DOCUMENSO_SPICEDB_ORIGIN,
+      transport: env.DOCUMENSO_SPICEDB_TRANSPORT ?? 'http',
       credential: env.DOCUMENSO_SPICEDB_TOKEN,
     });
     const previous = entries.get(key);
