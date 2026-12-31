@@ -97,3 +97,72 @@ it('rolls the exact 256-sample window, limits tenants and discards state after r
   key = randomBytes(32).toString('hex');
   expect(observer.snapshot('127').samples).toBe(0);
 });
+
+it('bounds transient alert retries, keeps tenants isolated and requires anonymous recovery', async () => {
+  let clock = 100;
+  let healthy = false;
+  const ids: unknown[] = [];
+  const probes: boolean[] = [];
+  const server = createServer((req, res) => {
+    req.resume();
+    if (req.url === '/healthz') {
+      probes.push(Boolean(req.headers.authorization));
+      res.writeHead(healthy ? 204 : 503).end();
+      return;
+    }
+    ids.push(req.headers['idempotency-key']);
+    if (ids.length <= 4) {
+      res.writeHead(ids.length === 1 ? 429 : 503).end();
+    } else if (!healthy) {
+      res.writeHead(429, { 'Retry-After': '60' }).end();
+    } else {
+      res.writeHead(204).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('No loopback address');
+    }
+    const sink = r07Sink(settings('http://127.0.0.1:' + address.port + '/alerts'), () => clock);
+    if (!sink) {
+      throw new Error('Missing alert sink');
+    }
+    const send = (tenantRef = 'first') =>
+      sink.send({
+        version: 1,
+        id: randomUUID(),
+        tenantRef,
+        at: new Date(clock).toISOString(),
+        reason: 'slo-breach',
+        durationMs: 1000,
+        status: 503,
+      });
+    for (let i = 0; i < 5; i++) {
+      await expect(send()).rejects.toThrow('not accepted');
+    }
+    expect(ids).toHaveLength(8);
+    expect(new Set(ids.slice(0, 4)).size).toBe(1);
+    await expect(send()).rejects.toThrow('circuit open');
+    healthy = true;
+    await send('second');
+    expect(ids).toHaveLength(9);
+    healthy = false;
+    clock += 15000;
+    await expect(send()).rejects.toThrow('probe rejected');
+    healthy = true;
+    clock += 14999;
+    await expect(send()).rejects.toThrow('circuit open');
+    clock++;
+    const fresh = send();
+    await expect(send()).rejects.toThrow('circuit open');
+    await fresh;
+    expect(ids).toHaveLength(10);
+    expect(probes).toEqual([false, false]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
