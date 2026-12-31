@@ -157,7 +157,9 @@ export async function loadAdminDocument(id: string, actorId: number, env: Enviro
   const envelope = privateView(actorId, current);
   // Other matched loaders can still be running when this rejects. Observe
   // rejection now, and return the original promise for the route boundary.
-  void envelope.catch(() => undefined);
+  if (envelope instanceof Promise) {
+    void envelope.catch(() => undefined);
+  }
   return { envelope };
 }
 
@@ -169,7 +171,7 @@ export async function getAdminDocument(
   return (await loadAdminDocument(id, actorId, env)).envelope;
 }
 
-async function privateView(actorId: number, current: Revision): Promise<AdminDocument> {
+function privateView(actorId: number, current: Revision): AdminDocument | Promise<AdminDocument> {
   const { id, teamId, organisationId, revision } = current;
   const load = () => verifiedDocument(actorId, current);
   if (revision.length > 32768) {
@@ -183,7 +185,7 @@ async function privateView(actorId: number, current: Revision): Promise<AdminDoc
     return deserialize(hit.data);
   }
   discard(key);
-  const bytes = await loadOnce(key, async () => {
+  return loadOnce(key, async () => {
     const data = serialize(await load());
     if (data.length <= 256 * 1024) {
       const oldest = cache.keys().next().value;
@@ -195,6 +197,5 @@ async function privateView(actorId: number, current: Revision): Promise<AdminDoc
       cache.set(key, { data, expires: Date.now() + 3000, expiry });
     }
     return data;
-  });
-  return deserialize(bytes);
+  }).then((bytes) => deserialize(bytes));
 }

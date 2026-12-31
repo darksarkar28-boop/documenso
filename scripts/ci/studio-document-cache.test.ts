@@ -32,6 +32,10 @@ it('checks admin access and every displayed document relation before reusing the
     expect(direct.envelope).not.toBeInstanceOf(Promise);
     const first = await deferred.envelope;
     expect(first).toEqual(direct.envelope);
+    const warm = await loadAdminDocument(doc.id, user.id, env);
+    expect(warm.envelope).not.toBeInstanceOf(Promise);
+    expect(warm.envelope).toEqual(first);
+    expect(warm.envelope).not.toBe(first);
     expect(first).toEqual(await getAdminDocument(doc.id, user.id, {}));
     expect(first.recipients).toHaveLength(8);
     expect(first.recipients[0]).not.toHaveProperty('token');
@@ -46,6 +50,9 @@ it('checks admin access and every displayed document relation before reusing the
     const recipient = fresh.recipients[0];
     const field = recipient.fields[0];
     await prisma.recipient.update({ where: { id: recipient.id }, data: { name: 'Changed' } });
+    const changed = await loadAdminDocument(doc.id, user.id, env);
+    expect(changed.envelope).toBeInstanceOf(Promise);
+    expect((await changed.envelope).recipients[0].name).toBe('Changed');
     expect((await read()).recipients[0].name).toBe('Changed');
     await prisma.field.update({ where: { id: field.id }, data: { customText: 'Signed text' } });
     expect((await read()).recipients[0].fields[0].customText).toBe('Signed text');

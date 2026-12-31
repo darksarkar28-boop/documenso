@@ -12,6 +12,8 @@ The HTTP test uses persistent Node HTTP connections to both servers. Warm up bot
 
 ## Admin document details
 
+After a live database authorization and revision check, the loader returns a fresh deserialized copy of a warm private view in the initial data. A miss or changed revision streams the projection and revalidates it before delivery. Neither path shares a mutable document between callers.
+
 Enable `R33-F21` in `DOCUMENSO_PROD_FEATURES` and add the organisation ID to `DOCUMENSO_PROD_TENANTS_R33_F21`. The admin middleware passes the authenticated actor ID through the React Router request context. Every read rechecks that actor against the primary database. The server resolves team and organisation from the document. Other organisations use the uncached projection. Revoked or disabled admins cannot read a previously cached result.
 
 The loader fetches only displayed fields and excludes recipient tokens and envelope authentication settings. Each active worker retains up to 32 serialized views of at most 256 KiB each for three seconds. The key includes actor, organisation, team, envelope and PostgreSQL tuple revisions for the envelope, recipients, fields and signatures. Concurrent misses for one revision share a load. An edit, signature deletion or soft deletion changes the revision. Hard deletion prevents any lookup. No document contents enter shared Redis or the CDN. The existing encrypted Redis cache remains scoped to performance records.
