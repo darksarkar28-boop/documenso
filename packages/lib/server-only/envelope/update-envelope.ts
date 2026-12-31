@@ -19,6 +19,7 @@ import { assertCompatibleDictateNextSigner } from '../signature-level/assert-com
 import { assertCompatibleSigningOrder } from '../signature-level/assert-compatible-signing-order';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 import { assertEnvelopeMutable } from './assert-envelope-mutable';
+import { authorizeEnvelopeWrite } from './authorize-envelope-write';
 import { getEnvelopeWhereInput } from './get-envelope-by-id';
 
 export type UpdateEnvelopeOptions = {
@@ -315,12 +316,15 @@ export const updateEnvelope = async ({
   //   return envelope;
   // }
 
+  const writeScope = await authorizeEnvelopeWrite(envelope, userId);
+
   const updatedEnvelope = await prisma.$transaction(async (tx) => {
     await assertEnvelopeMutable(envelope, tx);
 
     const result = await tx.envelope.update({
       where: {
         id: envelope.id,
+        AND: [envelopeWhereInput, writeScope],
       },
       data: {
         title: data.title,

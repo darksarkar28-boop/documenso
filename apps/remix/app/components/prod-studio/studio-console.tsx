@@ -1,6 +1,7 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StudioFeature } from './features';
+import { PermissionCheck } from './permission-check';
 import { StudioProgress } from './studio-progress';
 import {
   buildStudioRequestInit,
@@ -550,6 +551,14 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
                     </td>
                     <td className="px-3 py-2 text-right">
                       <div className="inline-flex items-center gap-2">
+                        {activeFeature.id === 'R33-F09' && (
+                          <PermissionCheck
+                            key={JSON.stringify([tenantId, activeEndpoint, record.id, record.version])}
+                            endpoint={activeEndpoint}
+                            tenantId={tenantId}
+                            id={record.id}
+                          />
+                        )}
                         <button
                           type="button"
                           className={ROW_UPDATE_BUTTON_CLASS}
