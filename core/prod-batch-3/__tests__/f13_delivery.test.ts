@@ -6,6 +6,7 @@ import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { prisma } from '@documenso/prisma';
+import { PrismaClient } from '@prisma/client';
 import { Hono } from 'hono';
 import { expect, it } from 'vitest';
 import { createLiveDocumensoAuthGuard } from '../../../apps/remix/server/api/prod-auth-guard';
@@ -14,7 +15,7 @@ import { signProdBearerToken } from '../../prod-foundation/prod_auth_guard';
 import { postgresTenantPolicy, protectProductionMutations } from '../../prod-foundation/tenant-policy';
 import { dispatchNext } from '../f13_delivery';
 import { type postApproved, postResolved, selectPublicAddress, verifyMessage } from '../f13_https';
-import { receiveR03 } from '../f13_receiver';
+import { receiveR03, type WorkflowInbox } from '../f13_receiver';
 
 it('rejects private, unsupported and mixed DNS answers before dialing', () => {
   expect(selectPublicAddress(['93.184.216.34'])).toBe('93.184.216.34');
@@ -82,7 +83,34 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
     });
   const dir = mkdtempSync(join(tmpdir(), 'studio-tls-'));
   const where = { tenant_id: tenantId };
+  const dbUrl = new URL(process.env.NEXT_PRIVATE_DATABASE_URL ?? '');
+  dbUrl.searchParams.set('connection_limit', '1');
+  const receiver = new PrismaClient({ datasourceUrl: dbUrl.href });
   try {
+    await receiver.$executeRaw`CREATE TEMP TABLE r03_inbox (
+      source text NOT NULL, event_id text NOT NULL, raw_body text NOT NULL,
+      PRIMARY KEY (source, event_id))`;
+    await receiver.$executeRaw`CREATE TEMP TABLE r03_jobs (event_id text NOT NULL, workflow text NOT NULL)`;
+    let rollback = true;
+    const inbox: WorkflowInbox = {
+      commit: (event, rawBody) =>
+        receiver.$transaction(async (tx) => {
+          const inserted = await tx.$executeRaw`INSERT INTO r03_inbox VALUES (${event.source}, ${event.id}, ${rawBody})
+            ON CONFLICT DO NOTHING`;
+          if (!inserted) {
+            const [prior] = await tx.$queryRaw<{ raw_body: string }[]>`SELECT raw_body FROM r03_inbox
+              WHERE source = ${event.source} AND event_id = ${event.id}`;
+            return prior.raw_body === rawBody ? ('duplicate' as const) : ('conflict' as const);
+          }
+          await tx.$executeRaw`INSERT INTO r03_jobs VALUES (${event.id}, ${event.subject})`;
+          if (rollback) {
+            rollback = false;
+            throw new Error('Receiver transaction failed before commit');
+          }
+          return 'accepted' as const;
+        }),
+    };
+    const jobs = () => receiver.$queryRaw<{ event_id: string; workflow: string }[]>`SELECT * FROM r03_jobs`;
     execFileSync(
       'openssl',
       [
@@ -109,6 +137,7 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
     const cert = readFileSync(join(dir, 'cert.pem'));
     const received: { id: string; body: string; valid: boolean; path: string }[] = [];
     const responses = [503, 503, 204, 302];
+    const receipts: number[] = [];
     const server = createServer({ cert, key: readFileSync(join(dir, 'key.pem')) }, async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) {
@@ -135,10 +164,11 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
           },
         }),
         { ...route, key },
-        { commit: () => Promise.resolve('accepted' as const) },
+        inbox,
       );
+      receipts.push(receipt);
       const valid =
-        receipt === 204 &&
+        receipt === (receipts.length === 1 ? 503 : 204) &&
         verifyMessage(message, key) &&
         !verifyMessage({ ...message, body: `${body} ` }, key) &&
         !verifyMessage({ ...message, timestamp: '1000000000' }, key);
@@ -182,6 +212,9 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
       expect(await dispatchNext({ ...env, DOCUMENSO_CLOUDEVENT_KEY_receipt: '' }, route.id, send)).toBe('DISABLED');
       expect(await Promise.all([poll(), poll(), poll()])).toContain('ENQUEUED');
       expect(received).toHaveLength(1);
+      expect(receipts).toEqual([503]);
+      expect(await jobs()).toEqual([]);
+      expect(await receiver.$queryRaw`SELECT event_id FROM r03_inbox`).toEqual([]);
       expect(await poll()).toBe('IDLE');
       const get = () => prisma.documensoCloudeventsOutboxF13.findFirstOrThrow({ where: { ...where, id: record.id } });
       expect(await get()).toMatchObject({
@@ -191,6 +224,9 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
       });
       await prisma.$executeRaw`UPDATE documenso_cloudevents_outbox_f13 SET payload_json=jsonb_set(payload_json,'{nextAttemptAt}','0') WHERE tenant_id=${tenantId} AND id=${record.id}`;
       expect(await poll()).toBe('DEAD_LETTERED');
+      // The second delivery committed but its HTTP acknowledgement was lost.
+      expect(receipts).toEqual([503, 204]);
+      expect(await jobs()).toEqual([{ event_id: received[0].id, workflow: route.workflowId }]);
       expect(await poll()).toBe('IDLE');
       const status = await (await app.request(path, { headers })).json();
       expect(status.items[0]).toMatchObject({
@@ -210,6 +246,9 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
       expect(await poll()).toBe('IDLE');
       expect(await prisma.documensoProdUsageLedger.count({ where })).toBe(1);
       expect(received).toHaveLength(3);
+      expect(receipts).toEqual([503, 204, 204]);
+      expect(await jobs()).toEqual([{ event_id: received[0].id, workflow: route.workflowId }]);
+      expect(await receiver.$queryRaw`SELECT raw_body FROM r03_inbox`).toEqual([{ raw_body: received[0].body }]);
       expect(new Set(received.map((x) => x.body)).size).toBe(1);
       expect(new Set(received.map((x) => x.id)).size).toBe(1);
       expect((await create(randomUUID())).status).toBe(201);
@@ -260,6 +299,7 @@ it('only acknowledges signed HTTPS receipts, retries durably and replays dead le
       server.close();
     }
   } finally {
+    await receiver.$disconnect();
     rmSync(dir, { recursive: true, force: true });
     await prisma.documensoCloudeventsOutboxF13.deleteMany({ where });
     await prisma.documensoProdUsageLedger.deleteMany({ where });
