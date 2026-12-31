@@ -15,3 +15,5 @@ Configure the OTLP/HTTP JSON receiver to return HTTP 200 with an application/jso
 ### CPU and delivery benchmark
 
 Run `CI=true node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-telemetry-cpu.ts --disposable` with a migrated loopback PostgreSQL database. After warm-up, four groups of 1,024 authenticated list requests establish the process CPU baseline with external exports disabled. The observer replays each group of measured durations with one injected server error per group. CPU measurement includes trace delivery, the local receiver, an initial failed alert and its successful retry, and a final drain of pending work. The test checks delivery counts and requires observer CPU below 1.5% of baseline. This workload measures a batched trace burst. Sparse traffic and sustained collector outages require separate measurements.
+
+Live trace exports carry at most 128 spans per request. A 25 ms timer flushes sparse batches and drain() completes them at shutdown. The 1,000-event buffer, tail retention and sampling probabilities stay unchanged. Rotating the signing key clears the live tenant windows.

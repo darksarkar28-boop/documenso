@@ -35,7 +35,7 @@ const createWindow = (): Window => ({
   storageFailures: 0,
   updated: 0,
 });
-const shortId = (bytes: number) => randomBytes(bytes).toString('hex');
+const exportBatchSize = 128;
 
 export const createObserver = (env: Environment, secret: () => string) => {
   const endpoint = collector(env);
@@ -45,15 +45,18 @@ export const createObserver = (env: Environment, secret: () => string) => {
   // rotation and never copy the raw map key into a span or alert.
   const windows = new Map<string, { id: string; window: Window }>();
   let generation: string | undefined;
+  let mostRecent: string | undefined;
   function find(tenant: string, record: boolean) {
     const signingKey = secret();
     if (generation !== signingKey) {
       windows.clear();
+      mostRecent = undefined;
       generation = signingKey;
     }
     const saved = windows.get(tenant);
     const entry = saved ?? { id: hmacSha256Hex(`studio:telemetry:v1:${tenant}`, signingKey), window: createWindow() };
-    if (record) {
+    if (record && mostRecent !== tenant) {
+      mostRecent = tenant;
       windows.delete(tenant);
       if (windows.size >= 128) {
         const oldest = windows.keys().next().value;
@@ -102,7 +105,7 @@ export const createObserver = (env: Environment, secret: () => string) => {
     flushing = true;
     try {
       while (queue.length) {
-        const batch = queue.splice(0, 32);
+        const batch = queue.splice(0, exportBatchSize);
         const success = await sendSpans(
           endpoint,
           batch.map((item) => item.span),
@@ -148,13 +151,15 @@ export const createObserver = (env: Environment, secret: () => string) => {
     }
     const end = BigInt(now) * 1000000n;
     const start = end - BigInt(Math.round(duration * 1e6));
+    // The two OTLP identifiers occupy disjoint bytes of a single random draw.
+    const ids = randomBytes(24).toString('hex');
     const item: Queued = {
       tenantRef: id,
       important,
       window,
       span: {
-        traceId: shortId(16),
-        spanId: shortId(8),
+        traceId: ids.slice(0, 32),
+        spanId: ids.slice(32),
         kind: 2,
         name: 'studio.telemetry.request',
         startTimeUnixNano: String(start),
@@ -182,7 +187,7 @@ export const createObserver = (env: Environment, secret: () => string) => {
     }
     queue.push(item);
     if (!flushing) {
-      if (queue.length >= 32) {
+      if (queue.length >= exportBatchSize) {
         clearTimeout(scheduled);
         scheduled = undefined;
         track(flush());

@@ -93,3 +93,46 @@ it('retains saturated priority traffic during an outage and replays it after a r
     await prisma.$executeRaw`DELETE FROM documenso_f11_priority_spans WHERE tenant_ref=${ref}`;
   }
 }, 30000);
+
+it('exports a full burst and drains a sparse tail with unique OTLP identifiers across key rotation', async () => {
+  const batches: { traceId: string; spanId: string }[][] = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) {
+      body += chunk;
+    }
+    batches.push(JSON.parse(body).resourceSpans[0].scopeSpans[0].spans);
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Missing OTLP listener');
+    }
+    let key = randomUUID();
+    const observer = createObserver({ DOCUMENSO_STUDIO_OTLP_ORIGIN: 'http://127.0.0.1:' + address.port }, () => key);
+    const tenant = randomUUID();
+    for (let i = 0; i < 129; i++) {
+      observer.observe(tenant, 'GET', 503, 10);
+    }
+    await observer.drain();
+    expect(batches.map((batch) => batch.length)).toEqual([128, 1]);
+    expect(observer.snapshot(tenant)).toMatchObject({ accepted: 129, failed: 0 });
+    key = randomUUID();
+    observer.observe(tenant, 'POST', 400, 1);
+    await observer.drain();
+    expect(observer.snapshot(tenant)).toMatchObject({ accepted: 1, errors: 0, clientErrors: 1 });
+    const spans = batches.flat();
+    expect(new Set(spans.map((span) => span.traceId)).size).toBe(130);
+    expect(new Set(spans.map((span) => span.spanId)).size).toBe(130);
+    for (const span of spans) {
+      expect(span.traceId).toMatch(/^[0-9a-f]{32}$/);
+      expect(span.spanId).toMatch(/^[0-9a-f]{16}$/);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
