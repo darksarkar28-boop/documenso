@@ -107,6 +107,23 @@ jobs:
       - name: Create the database
         run: npm run prisma:migrate-dev
 
+      - name: Verify signed admin navigation, cache invalidation and session revocation
+        if: matrix.name == 'api'
+        env:
+          CI: 'true'
+          NODE_ENV: production
+          HOST: '127.0.0.1'
+          PORT: '38251'
+          NEXT_PUBLIC_WEBAPP_URL: 'http://127.0.0.1:38251'
+          NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH: './example/cert.p12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NEXTAUTH_SECRET="$(openssl rand -hex 32)"
+          export DOCUMENSO_PROD_SIGNING_SECRET="$(openssl rand -hex 32)"
+          node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-admin-navigation.ts --disposable --timing | tee "$RUNNER_TEMP/admin-navigation.log"
+          grep '^Signed page P95 ' "$RUNNER_TEMP/admin-navigation.log" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Seed the database
         run: npm run prisma:seed
 
