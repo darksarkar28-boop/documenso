@@ -174,3 +174,25 @@ export const EnvelopeSaveAsTemplateDialog = ({
     </Dialog>
   );
 };
+
+// Data table cells can remount during a background refresh. Keep both the
+// selected document and the form outside the cell until the dialog closes.
+export const useSaveAsTemplateDialog = () => {
+  const [sourceId, setSourceId] = useState<string | null>(null);
+
+  return {
+    openSaveAsTemplate: setSourceId,
+    saveAsTemplateDialog: sourceId ? (
+      <EnvelopeSaveAsTemplateDialog
+        key={sourceId}
+        envelopeId={sourceId}
+        open
+        onOpenChange={(open) => {
+          if (!open) {
+            setSourceId(null);
+          }
+        }}
+      />
+    ) : null,
+  };
+};

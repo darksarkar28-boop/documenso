@@ -19,6 +19,7 @@ import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
 import { z } from 'zod';
 
+import { useSaveAsTemplateDialog } from '~/components/dialogs/envelope-save-as-template-dialog';
 import { SearchParamSelector } from '~/components/forms/search-param-selector';
 import { DocumentSearch } from '~/components/general/document/document-search';
 import { DocumentStatus } from '~/components/general/document/document-status';
@@ -89,6 +90,7 @@ export const TemplatePageViewDocumentsTable = ({ templateId }: TemplatePageViewD
     totalPages: 1,
   };
 
+  const { openSaveAsTemplate, saveAsTemplateDialog } = useSaveAsTemplateDialog();
   const columns = useMemo(() => {
     return [
       {
@@ -161,12 +163,12 @@ export const TemplatePageViewDocumentsTable = ({ templateId }: TemplatePageViewD
           <div className="flex items-center space-x-2">
             <DocumentsTableActionButton row={row.original} />
 
-            <DocumentsTableActionDropdown row={row.original} />
+            <DocumentsTableActionDropdown row={row.original} onSaveAsTemplate={openSaveAsTemplate} />
           </div>
         ),
       },
     ] satisfies DataTableColumnDef<(typeof results)['data'][number]>[];
-  }, []);
+  }, [openSaveAsTemplate]);
 
   return (
     <div>
@@ -250,6 +252,7 @@ export const TemplatePageViewDocumentsTable = ({ templateId }: TemplatePageViewD
       >
         {(table) => <DataTablePagination additionalInformation="VisibleCount" table={table} />}
       </DataTable>
+      {saveAsTemplateDialog}
     </div>
   );
 };

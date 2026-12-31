@@ -18,6 +18,7 @@ import { useMemo, useTransition } from 'react';
 import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 
+import { useSaveAsTemplateDialog } from '~/components/dialogs/envelope-save-as-template-dialog';
 import { DocumentStatus } from '~/components/general/document/document-status';
 import { useCurrentTeam } from '~/providers/team';
 
@@ -53,6 +54,7 @@ export const DocumentsTable = ({
 
   const updateSearchParams = useUpdateSearchParams();
 
+  const { openSaveAsTemplate, saveAsTemplateDialog } = useSaveAsTemplateDialog();
   const columns = useMemo(() => {
     const cols: DataTableColumnDef<DocumentsTableRow>[] = [];
 
@@ -116,6 +118,7 @@ export const DocumentsTable = ({
             <div className="flex items-center gap-x-4">
               <DocumentsTableActionButton row={row.original} />
               <DocumentsTableActionDropdown
+                onSaveAsTemplate={openSaveAsTemplate}
                 row={row.original}
                 onMoveDocument={onMoveDocument ? () => onMoveDocument(row.original.envelopeId) : undefined}
               />
@@ -125,7 +128,7 @@ export const DocumentsTable = ({
     );
 
     return cols;
-  }, [team, onMoveDocument, enableSelection]);
+  }, [team, onMoveDocument, enableSelection, openSaveAsTemplate]);
 
   const onPaginationChange = (page: number, perPage: number) => {
     startTransition(() => {
@@ -195,6 +198,7 @@ export const DocumentsTable = ({
       >
         {(table) => <DataTablePagination additionalInformation="VisibleCount" table={table} />}
       </DataTable>
+      {saveAsTemplateDialog}
 
       {isPending && (
         <div className="absolute inset-0 flex items-center justify-center bg-background/50">
