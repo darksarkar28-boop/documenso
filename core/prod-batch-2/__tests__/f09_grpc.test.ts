@@ -14,7 +14,14 @@ it('requires a successful unary OWN-19 decision and never reuses a read to autho
   const server = createServer();
   const calls: unknown[] = [];
   let mode = 'allow';
+  const probes: boolean[] = [];
   server.on('stream', async (stream, headers) => {
+    if (headers[':path'] === '/healthz' && headers[':method'] === 'GET') {
+      probes.push(Boolean(headers.authorization));
+      stream.respond({ ':status': mode === 'unavailable' ? 503 : 204 });
+      stream.end();
+      return;
+    }
     if (
       headers[':path'] !== '/contracts.auth.rebac.grpc.v1.PermissionsService/CheckPermission' ||
       headers['content-type'] !== 'application/grpc+json' ||
@@ -34,6 +41,17 @@ it('requires a successful unary OWN-19 decision and never reuses a read to autho
       return;
     }
     calls.push(JSON.parse(request.subarray(5).toString()));
+    if (['unavailable', 'empty-success', 'exhausted'].includes(mode)) {
+      stream.respond(
+        {
+          ':status': 200,
+          'content-type': 'application/grpc+json',
+          'grpc-status': mode === 'empty-success' ? '0' : mode === 'exhausted' ? '8' : '14',
+        },
+        { endStream: true },
+      );
+      return;
+    }
     const status = mode === 'rejected' ? '7' : mode === 'retry' ? '14' : '0';
     if (mode === 'retry') {
       mode = 'allow';
@@ -102,6 +120,27 @@ it('requires a successful unary OWN-19 decision and never reuses a read to autho
     mode = 'retry';
     expect((await write()).body.allowed).toBe(true);
     expect(calls.length).toBe(7);
+    let now = 100;
+    const editor = () => checkSpicePermission({ ...check, relation: 'editor' }, env, secret, undefined, () => now);
+    mode = 'empty-success';
+    expect((await editor()).body.allowed).toBe(false);
+    expect(calls).toHaveLength(8);
+    for (mode of ['exhausted', 'unavailable', 'unavailable', 'unavailable', 'unavailable']) {
+      expect(await editor()).toMatchObject({ status: 503, body: { allowed: false } });
+    }
+    expect(calls).toHaveLength(28);
+    expect((await editor()).status).toBe(503);
+    expect(calls).toHaveLength(28);
+    now += 15000;
+    expect((await editor()).status).toBe(503);
+    expect(probes).toEqual([false]);
+    mode = 'deny';
+    now += 15000;
+    const [fresh, concurrent] = await Promise.all([editor(), editor()]);
+    expect(concurrent.status).toBe(503);
+    expect(fresh).toMatchObject({ status: 200, body: { allowed: false } });
+    expect(calls).toHaveLength(29);
+    expect(probes).toEqual([false, false]);
   } finally {
     server.close();
   }

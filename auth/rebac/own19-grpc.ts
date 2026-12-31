@@ -12,6 +12,28 @@ const method = '/contracts.auth.rebac.grpc.v1.PermissionsService/CheckPermission
 const maxBytes = 16384;
 const contentType = 'application/grpc+json';
 
+// An HTTP/2-only gateway cannot answer a fetch() HTTP/1.1 probe. The health
+// stream carries no authorization header and never substitutes for a decision.
+export const probeOwnerGateway = async (origin: URL, signal: AbortSignal) => {
+  signal.throwIfAborted();
+  const session = connect(origin.origin);
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      session.on('error', reject);
+      const call = session.request({ ':method': 'GET', ':path': '/healthz', 'cache-control': 'no-store' }, { signal });
+      call.on('error', reject);
+      call.once('response', (headers) => {
+        const code = headers[':status'] ?? 0;
+        resolve(code >= 200 && code < 300);
+      });
+      call.once('close', () => resolve(false));
+      call.end();
+    });
+  } finally {
+    session.destroy();
+  }
+};
+
 // A gRPC success requires exactly one uncompressed message and a successful
 // trailer. HTTP 200 alone cannot authorize a mutation.
 export const requestOwnerDecision = async (
@@ -38,11 +60,16 @@ export const requestOwnerDecision = async (
       );
       let status: string | undefined;
       let accepted = false;
+      let trailersOnly: string | undefined;
       let size = 0;
       const parts: Buffer[] = [];
       call.on('error', reject);
       call.on('aborted', () => reject(new Error('Incomplete permission call')));
       call.on('response', (headers) => {
+        const grpcStatus = headers['grpc-status'];
+        if (headers[':status'] === 200 && headers['content-type'] === contentType && typeof grpcStatus === 'string') {
+          trailersOnly = grpcStatus;
+        }
         accepted =
           headers[':status'] === 200 && headers['content-type'] === contentType && headers['grpc-status'] === undefined;
       });
@@ -59,8 +86,11 @@ export const requestOwnerDecision = async (
         parts.push(chunk);
       });
       call.once('end', () => {
-        if (accepted && (status === '14' || status === '8')) {
-          resolve(new Response(null, { status: status === '14' ? 503 : 429 }));
+        // A server can reject an RPC with only a terminal HEADERS frame.
+        // Never accept a successful status without the unary response body.
+        const failure = accepted ? status : size === 0 && status === undefined ? trailersOnly : undefined;
+        if (failure === '14' || failure === '8') {
+          resolve(new Response(null, { status: failure === '14' ? 503 : 429 }));
           return;
         }
         const data = Buffer.concat(parts);
@@ -70,6 +100,7 @@ export const requestOwnerDecision = async (
         }
         resolve(new Response(new Uint8Array(data.subarray(5)), { headers: { 'content-type': 'application/json' } }));
       });
+      call.once('close', () => reject(new Error('Incomplete permission stream')));
       const bytes = Buffer.from(JSON.stringify(input));
       const frame = Buffer.alloc(5);
       frame.writeUInt32BE(bytes.length, 1);

@@ -2,7 +2,7 @@ import { setTimeout as backoff } from 'node:timers/promises';
 import { z } from 'zod';
 import { computePayloadHash } from '../../core/prod-batch-1/shared_primitives';
 import { isFeatureEnabled } from '../../core/prod-foundation/feature-access';
-import { type PermissionRequest, requestOwnerDecision } from './own19-grpc';
+import { type PermissionRequest, probeOwnerGateway, requestOwnerDecision } from './own19-grpc';
 
 export type SpiceEnvironment = Record<string, string | undefined>;
 export const validZedToken = (value: string) => !value.includes(',') && /^[!-~]{1,4096}$/.test(value);
@@ -70,20 +70,29 @@ const windowMs = 30000;
 const cooldownMs = 15000;
 const maxCircuits = 4096;
 
-async function recoverGateway(url: URL, circuit: Circuit, now: () => number, deadline: AbortSignal) {
+async function recoverGateway(
+  url: URL,
+  circuit: Circuit,
+  now: () => number,
+  deadline: AbortSignal,
+  transport: 'http' | 'grpc-json',
+) {
   if (circuit.probing || now() < circuit.retryAt) {
     return false;
   }
   circuit.probing = true;
   try {
-    const response = await fetch(new URL('/healthz', url), {
-      signal: AbortSignal.any([deadline, AbortSignal.timeout(1500)]),
-      redirect: 'error',
-      cache: 'no-store',
-    });
-    await response.body?.cancel();
-    if (!response.ok) {
-      return false;
+    const signal = AbortSignal.any([deadline, AbortSignal.timeout(1500)]);
+    if (transport === 'grpc-json') {
+      if (!(await probeOwnerGateway(url, signal))) {
+        return false;
+      }
+    } else {
+      const response = await fetch(new URL('/healthz', url), { signal, redirect: 'error', cache: 'no-store' });
+      await response.body?.cancel();
+      if (!response.ok) {
+        return false;
+      }
     }
     circuit.failures = [];
     circuit.retryAt = 0;
@@ -129,7 +138,7 @@ export const checkSpicePermission = async (
     const deadline = AbortSignal.timeout(5000);
     const key = computePayloadHash({ tenantId, origin: url.origin, transport });
     const circuit = circuits.get(key);
-    if (circuit?.retryAt && !(await recoverGateway(url, circuit, now, deadline))) {
+    if (circuit?.retryAt && !(await recoverGateway(url, circuit, now, deadline, transport))) {
       return unavailable;
     }
     // Count failed logical calls, not individual retries or access denials.
