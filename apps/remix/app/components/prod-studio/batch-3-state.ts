@@ -66,7 +66,7 @@ export const BATCH_3_FEATURES: readonly Batch3FeatureMetadata[] = [
   {
     id: 'R33-F15',
     name: 'Automated Contract, Load & Regression CI Suite',
-    summary: 'Release-gating contract assertions, k6 load profiles, and regression baselines for production deploys.',
+    summary: 'Review contract changes, cross-tenant checks and measured response times. Only signed reports can pass.',
     apiPath: '/api/v2/documenso/ci-quality-suite',
     aliasPath: '/api/v2/documenso/automated-contract-load-regression-ci-suite',
     defaultCreatePayload: {

@@ -145,6 +145,12 @@ const run = async () => {
           await expect(view).toContainText('OTLP disabled');
         }
         await page.reload();
+        if (id === 'R33-F15') {
+          const summary = page.getByRole('region', { name: 'Quality reports' });
+          await expect(summary).toContainText('Unverified source');
+          await expect(summary).toContainText('1 ms / 120 ms');
+          await expect(summary).toContainText('suite-name-01');
+        }
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         if (id === 'R33-F06') {
           await page.getByText('Calculated values', { exact: true }).click();

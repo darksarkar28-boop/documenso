@@ -35,6 +35,7 @@ import { createLiveF04Route } from './api/prod-batch-1/f04-mount';
 import { createLiveF06Route } from './api/prod-batch-2/f06-mount';
 import { createLiveF09Route } from './api/prod-batch-2/f09-mount';
 import { createLiveF11Route } from './api/prod-batch-3/f11-mount';
+import { createLiveF15Route } from './api/prod-batch-3/f15-mount';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
 import { appMiddleware } from './middleware';
@@ -137,6 +138,7 @@ app.route('/api/v2', createLiveF04Route());
 app.route('/api/v2', createLiveF06Route());
 app.route('/api/v2', createLiveF09Route());
 app.route('/api/v2', createLiveF11Route());
+app.route('/api/v2', createLiveF15Route());
 
 // Auth server.
 app.route('/api/auth', auth);
