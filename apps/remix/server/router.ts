@@ -34,6 +34,7 @@ import { studioFramePolicy } from './api/prod-batch-1/f04-frame';
 import { createLiveF04Route } from './api/prod-batch-1/f04-mount';
 import { createLiveF06Route } from './api/prod-batch-2/f06-mount';
 import { createLiveF11Route } from './api/prod-batch-3/f11-mount';
+import { createLiveF17Route } from './api/prod-batch-4/f17-mount';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
 import { appMiddleware } from './middleware';
@@ -135,6 +136,7 @@ app.use(
 app.route('/api/v2', createLiveF04Route());
 app.route('/api/v2', createLiveF06Route());
 app.route('/api/v2', createLiveF11Route());
+app.route('/api/v2', createLiveF17Route());
 
 // Auth server.
 app.route('/api/auth', auth);

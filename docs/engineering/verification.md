@@ -187,3 +187,23 @@ The PostgreSQL integration test fills the queue with 1,072 important events duri
 ## F11 service and API coverage
 
 The verification job runs the PostgreSQL feature suite again under V8 after the normal evidence check. It requires at least 85% line coverage and 85% statement coverage across `core/prod-batch-3/f11_*.ts`, `apps/remix/server/api/prod-batch-3/f11-*.ts`. This includes unimported files matching those patterns. The report also shows branch and function coverage. Use the coverage step in .github/workflows/documenso-verification-gate.yml on a disposable migrated database with RUNNER_TEMP set to an absolute temporary directory. Keep the isolated coverage provider and Vitest versions in sync when upgrading. Run performance checks separately without instrumentation.
+
+## Storage recovery and archive verification (R33-F17)
+
+In a disposable development cluster use PostgreSQL 15 client programs on PATH and a loopback database on port 54320 with a test-only `documenso` role allowed to create databases. Run the following command after dependency installation.
+
+```sh
+node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/studio-recovery.ts --disposable
+```
+
+The workflow uses the PostgreSQL service container's own tools. The drill creates two databases with random names, populates partitioned fixtures using the production placement helper and snapshots the first into memory. It tests authenticated encryption with a disposable key, rejects a damaged authentication tag, restores to the second database and compares every row including its partition. A later source update must be absent. It removes only databases that this invocation successfully created. Use CI timings for the fixture only. A production-sized restore, WAL replay and provider recovery exercise remain separate.
+
+Use `DOCUMENSO_BACKUP_BUCKET`, `DOCUMENSO_BACKUP_OWNER` (12-digit account ID), `DOCUMENSO_BACKUP_REGION` and `DOCUMENSO_BACKUP_KMS_KEY_ARN` to bind an S3 archive verifier to one deployment. The deployment identity must be able to read object metadata, retention and the KMS-protected checksum. Keep credentials in the platform's credential provider. No storage credential or network endpoint belongs in a Studio request.
+
+The external backup producer should write a versioned object at `<objectStorePrefix><tableName>/<recordId>/<lowercase-sha256>.dump` in the configured bucket. Use a full-object SHA-256 checksum, the configured KMS key and compliance retention covering at least the requested duration from upload. The archive transition issues a metadata request, checks the owner, object size, checksum, encryption, retention and version, then binds the receipt to the audit transition. It never uploads, deletes or rewrites a remote object. A missing checksum or rejected policy leaves the record unchanged. An unavailable verifier returns 503. Removal of the configuration blocks new archives and preserves prior receipts.
+
+The Studio table distinguishes requested retention from verified object metadata. An archive receipt is evidence about the object at verification time. It cannot establish the contents of a database restore or ongoing point-in-time recovery coverage.
+
+## F17 service and API coverage
+
+The verification job runs the PostgreSQL feature suite again under V8 after the normal evidence check. It requires at least 85% line coverage and 85% statement coverage across `core/prod-batch-4/f17_*.ts`, `apps/remix/server/api/prod-batch-4/f17-*.ts`, `db/storage/**/*.ts`. This includes unimported files matching those patterns. The report also shows branch and function coverage. Use the coverage step in .github/workflows/documenso-verification-gate.yml on a disposable migrated database with RUNNER_TEMP set to an absolute temporary directory. Keep the isolated coverage provider and Vitest versions in sync when upgrading. Run performance checks separately without instrumentation.

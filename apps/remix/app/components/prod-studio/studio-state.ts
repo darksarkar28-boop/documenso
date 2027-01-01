@@ -159,7 +159,8 @@ function normalizeRecord(raw: unknown): StudioRecord | null {
   }
   const updatedAt = readStringField(raw, ['updatedAt', 'updated_at'], '');
   const createdAt = readStringField(raw, ['createdAt', 'created_at'], '');
-  const payload = isRecordObject(raw.payload) ? raw.payload : undefined;
+  const data = raw.payload ?? raw.payload_json;
+  const payload = isRecordObject(data) ? data : undefined;
 
   return {
     id,
