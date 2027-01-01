@@ -145,6 +145,12 @@ const run = async () => {
           await expect(view).toContainText('OTLP disabled');
         }
         await page.reload();
+        if (id === 'R33-F17') {
+          const catalog = page.getByRole('region', { name: 'Storage catalog' });
+          await expect(catalog).toContainText('No verified archive');
+          await expect(catalog).toContainText('365 days requested');
+          await expect(catalog).toContainText('envelopes');
+        }
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         if (id === 'R33-F06') {
           await page.getByText('Calculated values', { exact: true }).click();
