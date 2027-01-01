@@ -14,7 +14,7 @@ export const BATCH_5_FEATURES: readonly Batch5FeatureMetadata[] = [
   {
     id: 'R33-F21',
     name: 'Edge Caching & Streaming Latency Optimization',
-    summary: 'Regional CDN edge cache policies, streaming SSR hydration budgets, and stale-while-revalidate rules.',
+    summary: 'Record latency and cache measurements, compare routes and invalidate cached reports.',
     apiPath: '/api/v2/documenso/edge-caching',
     aliasPath: '/api/v2/documenso/edge-caching-streaming-latency-optimization',
     defaultCreatePayload: {
