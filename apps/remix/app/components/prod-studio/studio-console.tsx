@@ -1,6 +1,7 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StudioFeature } from './features';
+import { SdkGrantAction, SdkGrantFields } from './sdk-grant-fields';
 import { ServiceHealth } from './service-health';
 import { StudioProgress } from './studio-progress';
 import {
@@ -409,13 +410,17 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           </div>
         </div>
 
-        <textarea
-          aria-label="Create JSON payload"
-          rows={6}
-          value={createPayloadText}
-          onChange={(event) => setCreatePayloadText(event.target.value)}
-          className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
-        />
+        {activeFeature.id === 'R33-F16' ? (
+          <SdkGrantFields source={createPayloadText} onChange={setCreatePayloadText} />
+        ) : (
+          <textarea
+            aria-label="Create JSON payload"
+            rows={6}
+            value={createPayloadText}
+            onChange={(event) => setCreatePayloadText(event.target.value)}
+            className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
+          />
+        )}
 
         <div className="mt-3 flex justify-end">
           <button
@@ -438,18 +443,25 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
             </span>
           </div>
 
-          <textarea
-            aria-label="Update JSON patch"
-            rows={5}
-            value={editingTarget.patchText}
-            onChange={(event) =>
-              setEditingTarget({
-                ...editingTarget,
-                patchText: event.target.value,
-              })
-            }
-            className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
-          />
+          {activeFeature.id === 'R33-F16' ? (
+            <SdkGrantAction
+              source={editingTarget.patchText}
+              onChange={(patchText) => setEditingTarget({ ...editingTarget, patchText })}
+            />
+          ) : (
+            <textarea
+              aria-label="Update JSON patch"
+              rows={5}
+              value={editingTarget.patchText}
+              onChange={(event) =>
+                setEditingTarget({
+                  ...editingTarget,
+                  patchText: event.target.value,
+                })
+              }
+              className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
+            />
+          )}
 
           <div className="mt-3 flex justify-end gap-2">
             <button

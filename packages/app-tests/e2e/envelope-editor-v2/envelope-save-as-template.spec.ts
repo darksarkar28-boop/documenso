@@ -12,7 +12,6 @@ import type { TCreateEnvelopeRecipientsRequest } from '@documenso/trpc/server/en
 import type { TGetEnvelopeResponse } from '@documenso/trpc/server/envelope-router/get-envelope.types';
 import { expect, type Page, test } from '@playwright/test';
 import { EnvelopeType, FieldType, RecipientRole } from '@prisma/client';
-
 import { apiSignin } from '../fixtures/authentication';
 import {
   clickAddMyselfButton,
@@ -21,6 +20,7 @@ import {
   openDocumentEnvelopeEditor,
 } from '../fixtures/envelope-editor';
 import { expectToastTextToBeVisible } from '../fixtures/generic';
+import { waitForHydration } from '../fixtures/hydration';
 
 const WEBAPP_BASE_URL = NEXT_PUBLIC_WEBAPP_URL();
 const V2_API_BASE_URL = `${WEBAPP_BASE_URL}/api/v2-beta`;
@@ -142,6 +142,7 @@ const createDocumentWithRecipientAndField = async () => {
     user,
     team,
     envelopeId: createResponse.id,
+    title: payload.title,
     recipientEmail,
   };
 };
@@ -334,7 +335,7 @@ test.describe('document editor', () => {
 
 test.describe('documents table', () => {
   test('save as template from document row dropdown', async ({ page }) => {
-    const { user, team, envelopeId, recipientEmail } = await createDocumentWithRecipientAndField();
+    const { user, team, envelopeId, recipientEmail, title } = await createDocumentWithRecipientAndField();
 
     await apiSignin({
       page,
@@ -346,7 +347,18 @@ test.describe('documents table', () => {
     await expect(page.getByRole('heading', { name: 'Documents' })).toBeVisible();
 
     // Click the actions dropdown for the document row.
-    await page.getByTestId('document-table-action-btn').first().click();
+    await waitForHydration(page, '[data-testid="document-table-action-btn"]');
+    // Radix hides the table from assistive technologies while the menu is
+    // open. Keep the same row addressable when checking the trigger state.
+    const row = page.getByRole('row', { includeHidden: true }).filter({ has: page.getByText(title, { exact: true }) });
+    const actions = row.getByTestId('document-table-action-btn');
+    await expect(actions).toHaveCount(1);
+    await expect(async () => {
+      if ((await actions.getAttribute('aria-expanded')) !== 'true') {
+        await actions.click();
+      }
+      await expect(actions).toHaveAttribute('aria-expanded', 'true', { timeout: 1500 });
+    }).toPass({ timeout: 10000 });
 
     // Click "Save as Template" in the dropdown.
     await page.getByRole('menuitem', { name: 'Save as Template' }).click();

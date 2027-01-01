@@ -108,6 +108,12 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
+      - name: Setup Java for generated SDK contract validation
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Install frozen dependencies
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
@@ -205,6 +211,27 @@ jobs:
 
       - name: Pack and install the embedded host offline
         run: node scripts/ci/pack-embedded-host.mjs
+
+      - name: Generate and check four SDK grant discovery clients
+        run: |
+          if ! command -v protoc >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y protobuf-compiler
+          fi
+          bash scripts/ci/generate-studio-sdks.sh
+
+      - name: Exercise generated clients against the PostgreSQL-backed grant API
+        run: |
+          npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node scripts/ci/verify-grant-clients.ts
+          bash scripts/ci/test-grant-clients.sh
+
+      - name: Retain generated discovery sources for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-grant-clients
+          path: ${{ runner.temp }}/studio-grant-clients
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Validate mounted Studio features on disposable PostgreSQL
         env:
