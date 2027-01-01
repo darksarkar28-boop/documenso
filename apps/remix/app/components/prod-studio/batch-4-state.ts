@@ -28,7 +28,8 @@ export const BATCH_4_FEATURES: readonly Batch4FeatureMetadata[] = [
   {
     id: 'R33-F17',
     name: 'Postgres & Object Store Partitioning & Backup',
-    summary: 'Tenant-aware Postgres partitioning, object-store lifecycle tiers, and PITR backup verification.',
+    summary:
+      'Review partition placement and check retained backup versions before archiving. Catalog changes do not run database migrations.',
     apiPath: '/api/v2/documenso/storage-partitions',
     aliasPath: '/api/v2/documenso/postgres-object-store-partitioning-backup',
     defaultCreatePayload: {
