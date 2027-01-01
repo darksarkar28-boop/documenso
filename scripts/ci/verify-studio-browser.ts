@@ -124,6 +124,26 @@ const run = async () => {
           const payload = page.getByLabel('Create JSON payload');
           await payload.fill(JSON.stringify({ ...JSON.parse(await payload.inputValue()), ...binding }));
         }
+        if (id === 'R33-F03') {
+          const input = page.getByLabel('Tesseract TSV');
+          const file = (body: string) => ({
+            name: 'words.tsv',
+            mimeType: 'text/tab-separated-values',
+            buffer: Buffer.from(body),
+          });
+          await input.setInputFiles(file('not a TSV'));
+          await expect(page.getByRole('alert')).toContainText('Expected Tesseract TSV');
+          const lines = [
+            'level page_num block_num par_num line_num word_num left top width height conf text',
+            '1 1 0 0 0 0 0 0 500 750 -1 ',
+            '5 1 1 1 1 1 50 500 120 30 99 Signature',
+          ];
+          await input.setInputFiles(file(lines.map((line) => line.replaceAll(' ', '\t')).join('\n')));
+          await page.getByRole('button', { name: 'Use recognized words (1)' }).click();
+          expect(JSON.parse(await page.getByLabel('Create JSON payload').inputValue()).ocrTokens).toMatchObject([
+            { text: 'Signature', x: 0.1, confidence: 0.99 },
+          ]);
+        }
         const refused = await page.request.post(origin + definition.apiPath, {
           headers: { Origin: 'https://untrusted.invalid', 'x-tenant-id': tenantId },
           data: {},

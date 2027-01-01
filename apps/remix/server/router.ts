@@ -30,6 +30,7 @@ import { aiRoute } from './api/ai/route';
 import { downloadRoute } from './api/download/download';
 import { filesRoute } from './api/files/files';
 import { createLiveDocumensoAuthGuard } from './api/prod-auth-guard';
+import { createLiveF03Route } from './api/prod-batch-1/f03-mount';
 import { studioFramePolicy } from './api/prod-batch-1/f04-frame';
 import { createLiveF04Route } from './api/prod-batch-1/f04-mount';
 import { createLiveF06Route } from './api/prod-batch-2/f06-mount';
@@ -134,6 +135,7 @@ app.use(
   protectProductionMutations(createLiveDocumensoAuthGuard(), postgresTenantPolicy(prisma)),
 );
 
+app.route('/api/v2', createLiveF03Route());
 app.route('/api/v2', createLiveF04Route());
 app.route('/api/v2', createLiveF06Route());
 app.route('/api/v2', createLiveF09Route());

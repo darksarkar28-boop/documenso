@@ -134,7 +134,7 @@ jobs:
 
       - name: Run Policy, Auth Guard, and Production Feature Tests (JSON Report)
         run: |
-          npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
+          npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --no-file-parallelism --reporter=default --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
 
       - name: Enforce F06 unit coverage on the service and API
@@ -248,6 +248,9 @@ jobs:
 
       - name: Pack and install the embedded host offline
         run: node scripts/ci/pack-embedded-host.mjs
+
+      - name: Verify placement delivery to 50 signed sessions
+        run: node --import tsx scripts/ci/verify-placement-latency.ts
 
       - name: Validate mounted Studio features on disposable PostgreSQL
         env:
