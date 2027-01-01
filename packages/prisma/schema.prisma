@@ -1695,6 +1695,7 @@ model DocumensoCloudeventsOutboxF13 {
   request_hash    String
   payload_json    Json
   audit_checksum  String
+  quarantined_at  DateTime?
   deleted_at      DateTime?
   created_at      DateTime  @default(now())
   updated_at      DateTime  @updatedAt

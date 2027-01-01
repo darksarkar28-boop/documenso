@@ -36,18 +36,20 @@ export const BATCH_3_FEATURES: readonly Batch3FeatureMetadata[] = [
   {
     id: 'R33-F13',
     name: 'CloudEvents Durable Workflow Bridge',
-    summary: 'CNCF CloudEvents 1.0 ingestion and durable workflow bridge with replayable delivery checkpoints.',
+    summary:
+      'Events stay local unless queueDelivery is true and the destination matches an enabled subscription. Update a dead letter with a reason to replay it. Only the worker can confirm delivery.',
     apiPath: '/api/v2/documenso/cloudevents-bridge',
     aliasPath: '/api/v2/documenso/r03-cloudevents-durable-workflow-bridge',
     defaultCreatePayload: {
       workflowId: 'workflow-id-01',
       sourceEventType: 'source-event-type-01',
       targetWebhookUrl: 'https://example.org',
+      queueDelivery: false,
       deliveryGuarantee: 'AT_LEAST_ONCE',
       partitionKey: 'partition-key-01',
       eventPayload: { amount: 100 },
     },
-    defaultUpdatePatch: { status: 'DISPATCHED' },
+    defaultUpdatePatch: { status: 'ENQUEUED', note: 'Reviewed by operator' },
   },
   {
     id: 'R33-F14',

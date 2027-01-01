@@ -144,6 +144,11 @@ const run = async () => {
           await expect(view).toContainText(/[1-9][0-9]* requests · P95/);
           await expect(view).toContainText('OTLP disabled');
         }
+        if (id === 'R33-F13') {
+          await expect(page.getByRole('group', { name: 'Delivery details' })).toContainText(
+            'Local only · 0/5 attempts · 0 replays',
+          );
+        }
         await page.reload();
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         if (id === 'R33-F06') {
