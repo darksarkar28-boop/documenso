@@ -538,7 +538,48 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
               <tbody>
                 {uiState.records.map((record) => (
                   <tr key={record.id} className="border-border/60 border-b last:border-b-0">
-                    <td className="px-3 py-2 font-mono text-foreground text-xs">{record.id}</td>
+                    <td className="px-3 py-2 font-mono text-foreground text-xs">
+                      {record.id}
+                      {activeFeature.id === 'R33-F06' && Array.isArray(record.payload?.evaluatedFields) && (
+                        <details className="mt-2 max-w-80 whitespace-normal">
+                          <summary>Calculated values</summary>
+                          <ul>
+                            {record.payload.evaluatedFields.filter(isRecordObject).map((field) => (
+                              <li key={String(field.key)}>
+                                {String(field.key)} ·{' '}
+                                {field.visible === true && typeof field.value === 'number' ? field.value : 'Hidden'}
+                              </li>
+                            ))}
+                          </ul>
+                          {record.payload.appliedToDraft === true ? (
+                            <p>Applied to the draft</p>
+                          ) : (
+                            record.status === 'EVALUATED' && (
+                              <>
+                                <p>
+                                  Match each visible key to one empty read-only number field by external ID. Applying
+                                  writes the values to the draft and locks this plan.
+                                </p>
+                                <button
+                                  type="button"
+                                  className={SECONDARY_BUTTON_CLASS}
+                                  disabled={mutationBusy}
+                                  onClick={() =>
+                                    setEditingTarget({
+                                      id: record.id,
+                                      expectedVersion: record.version,
+                                      patchText: JSON.stringify({ status: 'LOCKED', applyToDraft: true }, null, 2),
+                                    })
+                                  }
+                                >
+                                  Review draft update
+                                </button>
+                              </>
+                            )
+                          )}
+                        </details>
+                      )}
+                    </td>
                     <td className="px-3 py-2 font-mono text-foreground text-xs">v{record.version}</td>
                     <td className="px-3 py-2">
                       <span className="inline-flex rounded-full bg-muted px-2 py-0.5 font-medium text-foreground text-xs">

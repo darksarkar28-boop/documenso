@@ -159,3 +159,7 @@ To roll back, remove the organisation or feature from both configurations and re
 ## F04 service and API coverage
 
 The verification job runs the PostgreSQL feature suite again under V8 after the normal evidence check. It requires at least 85% line coverage and 85% statement coverage across `core/prod-batch-1/f04_*.ts`, `apps/remix/server/api/prod-batch-1/f04-*.ts`. This includes unimported files matching those patterns. The report also shows branch and function coverage. Use the coverage step in .github/workflows/documenso-verification-gate.yml on a disposable migrated database with RUNNER_TEMP set to an absolute temporary directory. Keep the isolated coverage provider and Vitest versions in sync when upgrading. Run performance checks separately without instrumentation.
+
+## F06 service and API coverage
+
+The verification job runs the PostgreSQL feature suite again under V8 after the normal evidence check. It requires at least 85% line coverage and 85% statement coverage across `core/prod-batch-2/f06_*.ts`, `apps/remix/server/api/prod-batch-2/f06-*.ts`. This includes unimported files matching those patterns. The report also shows branch and function coverage. Use the coverage step in .github/workflows/documenso-verification-gate.yml on a disposable migrated database with RUNNER_TEMP set to an absolute temporary directory. Keep the isolated coverage provider and Vitest versions in sync when upgrading. Run performance checks separately without instrumentation.

@@ -140,6 +140,16 @@ const run = async () => {
         await expect(page.getByText('v1', { exact: true })).toBeVisible();
         await page.reload();
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
+        if (id === 'R33-F06') {
+          await page.getByText('Calculated values', { exact: true }).click();
+          await expect(page.getByText('key-01 · 100', { exact: true })).toBeVisible();
+          await page.getByRole('button', { name: 'Review draft update' }).click();
+          expect(JSON.parse(await page.getByLabel('Update JSON patch').inputValue())).toEqual({
+            status: 'LOCKED',
+            applyToDraft: true,
+          });
+          await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+        }
         await page.getByRole('button', { name: 'Watch progress' }).click();
         const progress = page.getByRole('complementary', { name: 'Live progress' });
         await expect(progress).toContainText('Version 1 ·');
