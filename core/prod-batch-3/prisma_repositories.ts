@@ -1,4 +1,5 @@
 import {
+  type AtomicFeatureInsert,
   createFeatureStateRepository,
   type PrismaModelDelegate,
   type PrismaUsageLedgerDelegate,
@@ -21,11 +22,14 @@ export type Batch3ModelKey =
   | 'documensoSearchSyncCheckpointsF14'
   | 'documensoCiQualitySnapshotsF15';
 
-export const createBatch3PrismaRepositories = (prismaClient: Batch3PrismaClientLike) => {
+export const createBatch3PrismaRepositories = (
+  prismaClient: Batch3PrismaClientLike,
+  insertOutbox?: AtomicFeatureInsert,
+) => {
   return {
     f11: createFeatureStateRepository(prismaClient, 'documensoTelemetrySloWindowsF11', 'R33-F11'),
     f12: createFeatureStateRepository(prismaClient, 'documensoMcpToolInvocationsF12', 'R33-F12'),
-    f13: createFeatureStateRepository(prismaClient, 'documensoCloudeventsOutboxF13', 'R33-F13'),
+    f13: createFeatureStateRepository(prismaClient, 'documensoCloudeventsOutboxF13', 'R33-F13', insertOutbox),
     f14: createFeatureStateRepository(prismaClient, 'documensoSearchSyncCheckpointsF14', 'R33-F14'),
     f15: createFeatureStateRepository(prismaClient, 'documensoCiQualitySnapshotsF15', 'R33-F15'),
   };

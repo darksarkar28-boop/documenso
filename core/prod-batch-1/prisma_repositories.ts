@@ -122,10 +122,38 @@ type StateModels<K extends string> = Record<K, PrismaModelDelegate> & {
   documensoProdUsageLedger: PrismaUsageLedgerDelegate;
 };
 
+type CreateStateInput = {
+  tenantId: string;
+  actorId: string;
+  idempotencyKey: string;
+  requestHash: string;
+  status: string;
+  payloadJson: Record<string, unknown>;
+  auditChecksum: string;
+  unitsConsumed?: number;
+};
+
+export type AtomicFeatureInsert = (input: CreateStateInput) => Promise<FeatureStateRow | null>;
+
+const validateCreation = (input: CreateStateInput) => {
+  const chain = auditChain(input.payloadJson);
+  if (
+    chain.length !== 1 ||
+    !validHead(chain, input.auditChecksum, input.status) ||
+    chain[0].actorId !== input.actorId
+  ) {
+    throw new Error('Invalid creation audit record');
+  }
+  if (input.unitsConsumed !== undefined && (!Number.isSafeInteger(input.unitsConsumed) || input.unitsConsumed < 0)) {
+    throw new RangeError('Invalid usage units');
+  }
+};
+
 export const createFeatureStateRepository = <K extends string>(
   prismaClient: Transactional<StateModels<K>>,
   modelKey: K,
   featureCode: string,
+  insertOnce?: AtomicFeatureInsert,
 ) => {
   const delegate = prismaClient[modelKey];
   const ledger = prismaClient.documensoProdUsageLedger;
@@ -153,16 +181,7 @@ export const createFeatureStateRepository = <K extends string>(
     });
   };
 
-  const createIdempotentWithLedger = async (input: {
-    tenantId: string;
-    actorId: string;
-    idempotencyKey: string;
-    requestHash: string;
-    status: string;
-    payloadJson: Record<string, unknown>;
-    auditChecksum: string;
-    unitsConsumed?: number;
-  }): Promise<CreateIdempotentOutcome> => {
+  const createIdempotentWithLedger = async (input: CreateStateInput): Promise<CreateIdempotentOutcome> => {
     const auth = getMutationContext(input.tenantId);
     if (auth && auth.actorId !== input.actorId) {
       throw new Error('Mutation actor changed during request');
@@ -172,26 +191,27 @@ export const createFeatureStateRepository = <K extends string>(
       row.deleted_at || row.request_hash !== input.requestHash
         ? { outcome: 'CONFLICT', existingRecord: row }
         : { outcome: 'REPLAYED', record: row };
+    if (insertOnce) {
+      validateCreation(input);
+      const record = await insertOnce(input);
+      if (record) {
+        return { outcome: 'CREATED', record };
+      }
+      // Read after the statement has finished. Its original MVCC snapshot
+      // cannot see a competing transaction that just won this key.
+      const winner = await delegate.findFirst({ where });
+      if (!winner) {
+        throw new Error('Missing idempotency winner');
+      }
+      return resolveExisting(winner);
+    }
     try {
       return await prismaClient.$transaction(async (tx): Promise<CreateIdempotentOutcome> => {
         const existing = await tx[modelKey].findFirst({ where });
         if (existing) {
           return resolveExisting(existing);
         }
-        const chain = auditChain(input.payloadJson);
-        if (
-          chain.length !== 1 ||
-          !validHead(chain, input.auditChecksum, input.status) ||
-          chain[0].actorId !== input.actorId
-        ) {
-          throw new Error('Invalid creation audit record');
-        }
-        if (
-          input.unitsConsumed !== undefined &&
-          (!Number.isSafeInteger(input.unitsConsumed) || input.unitsConsumed < 0)
-        ) {
-          throw new RangeError('Invalid usage units');
-        }
+        validateCreation(input);
         const id = `${featureCode.toLowerCase()}_${randomUUID()}`;
         const created = await tx[modelKey].create({
           data: {
