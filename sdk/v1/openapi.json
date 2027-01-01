@@ -1,0 +1,50 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Documenso SDK grant discovery",
+    "version": "1.0.0",
+    "description": "Read the version and fingerprint bound to an active SDK grant. Use the public origin of the deployment."
+  },
+  "paths": {
+    "/api/v2/documenso/sdk-api-grants/{id}/contract": {
+      "get": {
+        "operationId": "getGrantContract",
+        "tags": ["Contracts"],
+        "security": [{ "sdkKey": [] }],
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "minLength": 1 } },
+          { "name": "x-tenant-id", "in": "header", "required": true, "schema": { "type": "string", "minLength": 1 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active grant with contract:read scope",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GrantContract" } } }
+          },
+          "401": { "description": "Credentials are invalid, revoked, expired, outside scope or for another tenant" },
+          "429": {
+            "description": "Grant quota exhausted",
+            "headers": { "Retry-After": { "schema": { "type": "integer" } } }
+          },
+          "503": { "description": "Grant quota service unavailable" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sdkKey": { "type": "http", "scheme": "bearer", "description": "One-time SDK key with contract:read scope" }
+    },
+    "schemas": {
+      "GrantContract": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["apiVersion", "contractFingerprint", "openApiSchemaSha256"],
+        "properties": {
+          "apiVersion": { "type": "string", "enum": ["1.0.0"] },
+          "contractFingerprint": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "openApiSchemaSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    }
+  }
+}
