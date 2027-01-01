@@ -1,5 +1,5 @@
 import { prisma } from '@documenso/prisma';
-import type { DocumentMeta, Envelope, Recipient, User } from '@prisma/client';
+import type { DocumentMeta, Envelope, Prisma, Recipient, User } from '@prisma/client';
 import { DocumentStatus, EnvelopeType, RecipientRole, SendStatus, WebhookTriggerEvents } from '@prisma/client';
 
 import { AppError, AppErrorCode } from '../../errors/app-error';
@@ -13,6 +13,7 @@ import { createDocumentAuditLogData } from '../../utils/document-audit-logs';
 import { type EnvelopeIdOptions, unsafeBuildEnvelopeIdQuery } from '../../utils/envelope';
 import { isRecipientEmailValidForSending } from '../../utils/recipients';
 import { getEmailContext } from '../email/get-email-context';
+import { authorizeEnvelopeWrite } from '../envelope/authorize-envelope-write';
 import { getEnvelopeWhereInput } from '../envelope/get-envelope-by-id';
 import { triggerWebhook } from '../webhooks/trigger/trigger-webhook';
 
@@ -58,33 +59,44 @@ export const deleteDocument = async ({ id, userId, teamId, requestMetadata }: De
   // the document's visibility is permitted for the member's role) OR team-email
   // access. A bare team member without sufficient visibility will resolve to
   // null here and therefore must not be able to delete the document.
-  const hasDeleteAccess = await getEnvelopeWhereInput({
+  const deleteAccess = await getEnvelopeWhereInput({
     id,
     userId,
     teamId,
     type: EnvelopeType.DOCUMENT,
   })
-    .then(({ envelopeWhereInput }) =>
-      prisma.envelope.findFirst({
+    .then(async ({ envelopeWhereInput }) => {
+      const resource = await prisma.envelope.findFirst({
         where: envelopeWhereInput,
-        select: { id: true },
-      }),
-    )
-    .then((result) => Boolean(result))
-    .catch(() => false);
+        select: {
+          id: true,
+          teamId: true,
+          type: true,
+          team: {
+            select: {
+              organisationId: true,
+            },
+          },
+        },
+      });
+      return resource && resource.id === envelope.id ? { resource, envelopeWhereInput } : null;
+    })
+    .catch(() => null);
 
   const userRecipient = envelope.recipients.find((recipient) => recipient.email === user.email);
 
-  if (!hasDeleteAccess && !userRecipient) {
+  if (!deleteAccess && !userRecipient) {
     throw new AppError(AppErrorCode.UNAUTHORIZED, {
       message: 'Not allowed',
     });
   }
 
   // Handle hard or soft deleting the actual document if user has permission.
-  if (hasDeleteAccess) {
+  if (deleteAccess) {
+    const writeScope = await authorizeEnvelopeWrite(deleteAccess.resource, userId);
     const updatedEnvelope = await handleDocumentOwnerDelete({
       envelope,
+      scope: [deleteAccess.envelopeWhereInput, writeScope],
       user,
       requestMetadata,
     });
@@ -120,6 +132,7 @@ export const deleteDocument = async ({ id, userId, teamId, requestMetadata }: De
 };
 
 type HandleDocumentOwnerDeleteOptions = {
+  scope: Prisma.EnvelopeWhereInput[];
   envelope: Envelope & {
     recipients: Recipient[];
     documentMeta: DocumentMeta | null;
@@ -128,7 +141,12 @@ type HandleDocumentOwnerDeleteOptions = {
   requestMetadata: ApiRequestMetadata;
 };
 
-const handleDocumentOwnerDelete = async ({ envelope, user, requestMetadata }: HandleDocumentOwnerDeleteOptions) => {
+const handleDocumentOwnerDelete = async ({
+  envelope,
+  user,
+  requestMetadata,
+  scope,
+}: HandleDocumentOwnerDeleteOptions) => {
   if (envelope.deletedAt) {
     return;
   }
@@ -158,6 +176,7 @@ const handleDocumentOwnerDelete = async ({ envelope, user, requestMetadata }: Ha
 
       return await tx.envelope.update({
         where: {
+          AND: scope,
           id: envelope.id,
         },
         data: {
@@ -184,6 +203,7 @@ const handleDocumentOwnerDelete = async ({ envelope, user, requestMetadata }: Ha
 
     return await tx.envelope.delete({
       where: {
+        AND: scope,
         id: envelope.id,
         status: {
           not: DocumentStatus.COMPLETED,

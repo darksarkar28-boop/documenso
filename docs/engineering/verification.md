@@ -163,3 +163,23 @@ The verification job runs the PostgreSQL feature suite again under V8 after the 
 ## F06 service and API coverage
 
 The verification job runs the PostgreSQL feature suite again under V8 after the normal evidence check. It requires at least 85% line coverage and 85% statement coverage across `core/prod-batch-2/f06_*.ts`, `apps/remix/server/api/prod-batch-2/f06-*.ts`. This includes unimported files matching those patterns. The report also shows branch and function coverage. Use the coverage step in .github/workflows/documenso-verification-gate.yml on a disposable migrated database with RUNNER_TEMP set to an absolute temporary directory. Keep the isolated coverage provider and Vitest versions in sync when upgrading. Run performance checks separately without instrumentation.
+
+### Checking a Studio relationship
+
+The stored F09 record is a policy preview. It cannot grant access or change SpiceDB. A server can request a fresh decision at `GET /api/v2/documenso/rebac-isolation/:id/check` or the roadmap alias. The response is scoped to the authenticated user, selected tenant and current policy version. Only an explicit positive response with a provider revision is eligible. A provider failure returns 503 and denies access.
+
+Set `DOCUMENSO_SPICEDB_ORIGIN` to the deployment's HTTPS origin and configure `DOCUMENSO_SPICEDB_TOKEN` separately from the bearer signing key. Only loopback supports plain HTTP. Keep schema and relationship writes in the trusted provisioning service. The `spiceObject` helper maps both the resource and the user into tenant-specific object IDs. Use it for relationship provisioning as well. Each permission query requests full consistency. The check returns the provider's opaque revision in `checkedAt`.
+
+A live check requires an active administrator membership and the user's numeric ID as the subject. Use the owning organisation ID, numeric team ID or primary envelope ID. Documents and templates require the current sender. Vaults, expanded tuples, service accounts and missing network or MFA evidence are denied. Client IP headers and submitted MFA flags do not grant access. Removing the provider configuration disables positive answers without deleting records.
+
+The verification workflow starts an isolated in-memory SpiceDB instance on a random loopback port with a disposable key. It checks both aliases, a different tenant's relationship, actual grant and removal, missing resources, identity mismatch, invalid provider credentials, administrative demotion and untrusted network and MFA headers. Run this fixture only against disposable services. It installs a test schema.
+
+### Enforcing R22 on document and template updates
+
+Provision the `editor` relation for the namespaced user on `envelope` and `template` resources before enabling `R33-F09` and the organisation in `DOCUMENSO_PROD_TENANTS_R33_F09`. The shared update service resolves the resource and tenant from the locally authorized envelope. It requests a fully consistent editor decision immediately before the mutation. An explicit grant with a nonempty revision is required on every edit. A viewer relationship, conditional verdict or missing relationship does not authorize a write. Invalid credentials, timeouts, malformed responses, missing revisions and oversized decisions fail closed. No previous grant can be reused during an outage. Keep the signing and gateway keys separate.
+
+Outside the rollout, the existing local authorization rules continue to apply. This adapter covers updates through `updateEnvelope`. Other mutation services still require their own enforcement checks. Run `node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-rebac-writes.test.ts` against migrated disposable PostgreSQL. The test confirms that denied calls change neither the document title nor its audit log. The separate SpiceDB job checks grant and removal with the actual gateway.
+
+## F09 service and API coverage
+
+The verification job runs the PostgreSQL feature suite again under V8 after the normal evidence check. It requires at least 85% line coverage and 85% statement coverage across `core/prod-batch-2/f09_*.ts`, `apps/remix/server/api/prod-batch-2/f09-*.ts`, `auth/rebac/**/*.ts`. This includes unimported files matching those patterns. The report also shows branch and function coverage. Use the coverage step in .github/workflows/documenso-verification-gate.yml on a disposable migrated database with RUNNER_TEMP set to an absolute temporary directory. Keep the isolated coverage provider and Vitest versions in sync when upgrading. Run performance checks separately without instrumentation.

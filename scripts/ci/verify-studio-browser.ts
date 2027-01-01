@@ -150,6 +150,12 @@ const run = async () => {
           });
           await page.getByRole('button', { name: 'Cancel', exact: true }).click();
         }
+        if (id === 'R33-F09') {
+          await page.getByRole('button', { name: 'Check my access' }).click();
+          await expect(page.getByRole('status', { name: 'Permission decision' })).toContainText(
+            'Denied. This policy is not bound to the signed-in user.',
+          );
+        }
         await page.getByRole('button', { name: 'Watch progress' }).click();
         const progress = page.getByRole('complementary', { name: 'Live progress' });
         await expect(progress).toContainText('Version 1 ·');
@@ -157,6 +163,9 @@ const run = async () => {
         await mutation('PATCH', definition.aliasPath, 'Apply Patch', 200);
         await expect(page.getByText('v2', { exact: true })).toBeVisible();
         await expect(progress).toContainText('Version 2 ·');
+        if (id === 'R33-F09') {
+          await expect(page.getByRole('status', { name: 'Permission decision' })).toHaveCount(0);
+        }
         await mutation('DELETE', definition.aliasPath, 'Soft Delete', 200);
         await expect(page.getByRole('button', { name: 'Soft Delete' })).toHaveCount(0);
         await expect(progress).toHaveCount(0);

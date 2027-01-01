@@ -33,6 +33,7 @@ import { createLiveDocumensoAuthGuard } from './api/prod-auth-guard';
 import { studioFramePolicy } from './api/prod-batch-1/f04-frame';
 import { createLiveF04Route } from './api/prod-batch-1/f04-mount';
 import { createLiveF06Route } from './api/prod-batch-2/f06-mount';
+import { createLiveF09Route } from './api/prod-batch-2/f09-mount';
 import { type AppContext, appContext } from './context';
 import { csrfMiddleware } from './csrf-middleware';
 import { appMiddleware } from './middleware';
@@ -133,6 +134,7 @@ app.use(
 
 app.route('/api/v2', createLiveF04Route());
 app.route('/api/v2', createLiveF06Route());
+app.route('/api/v2', createLiveF09Route());
 
 // Auth server.
 app.route('/api/auth', auth);

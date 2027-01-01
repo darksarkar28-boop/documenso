@@ -87,6 +87,8 @@ RUN npm ci
 COPY --from=builder /app/out/full/ .
 # The Remix server imports shared Foundation modules outside npm workspaces.
 COPY --from=builder /app/core ./core
+# The permission adapter is imported by both the Studio routes and envelope mutations.
+COPY --from=builder /app/auth/rebac ./auth/rebac
 # Finally copy the turbo.json file so that we can run turbo commands
 COPY turbo.json turbo.json
 
