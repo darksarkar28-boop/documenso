@@ -187,3 +187,19 @@ The PostgreSQL integration test fills the queue with 1,072 important events duri
 ## F11 service and API coverage
 
 The verification job runs the PostgreSQL feature suite again under V8 after the normal evidence check. It requires at least 85% line coverage and 85% statement coverage across `core/prod-batch-3/f11_*.ts`, `apps/remix/server/api/prod-batch-3/f11-*.ts`. This includes unimported files matching those patterns. The report also shows branch and function coverage. Use the coverage step in .github/workflows/documenso-verification-gate.yml on a disposable migrated database with RUNNER_TEMP set to an absolute temporary directory. Keep the isolated coverage provider and Vitest versions in sync when upgrading. Run performance checks separately without instrumentation.
+
+## Benchmark reads (R33-F21)
+
+The two benchmark routes coalesce simultaneous reads of a single tenant and record. To add the optional two-level cache, enable F21 for a test tenant and configure `DOCUMENSO_BENCHMARK_REDIS_URL` plus a separate random `DOCUMENSO_BENCHMARK_CACHE_KEY` of at least 32 characters. Use a private Redis service with TLS (`rediss://`). Plaintext connections are limited to loopback. Keep the key separate from the session and signing secrets. Omit both variables and restart to revert to PostgreSQL-only reads with coalescing.
+
+The cache stores at most 128 payloads locally and encrypts Redis values. It bypasses payloads above 64 KiB. The server caps the lifetime at 60 seconds. Each lookup checks the tenant, live record and current version in PostgreSQL. Changes invalidate both caches. Other replicas reject mismatched versions, including after deletion. Redis errors or unreadable entries cause a database read. To rotate, change the dedicated encryption key and restart workers. Allow the previous entries to expire. No database migration is required.
+
+In Studio choose Update, Purge and Apply Patch to invalidate a report. A purged report bypasses caching until a new status is recorded. This action affects benchmark payloads only. It sends no public CDN request. The latency dashboard displays reported data separately from CI measurements.
+
+For the integration test start disposable PostgreSQL and Redis on loopback, with Redis mapped to TCP port 16379. Run the following command after applying migrations.
+
+```sh
+node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-cache.test.ts
+```
+
+The workflow records P95 across 1,600 identical reads per mode after warming the connection pool. Each of 100 pairs alternates the order of 16 concurrent direct PostgreSQL reads and 16 coalesced reads. Compare deployment workloads independently, including cache misses, varying record IDs and authenticated HTTP requests.
