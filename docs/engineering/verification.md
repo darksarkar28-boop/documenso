@@ -225,3 +225,25 @@ The PostgreSQL contract starts a disposable HTTPS receiver with an ephemeral cer
 ## F13 service and API coverage
 
 The verification job runs the PostgreSQL feature suite again under V8 after the normal evidence check. It requires at least 85% line coverage and 85% statement coverage across `core/prod-batch-3/f13_*.ts`, `apps/remix/server/api/prod-batch-3/f13-*.ts`. This includes unimported files matching those patterns. The report also shows branch and function coverage. Use the coverage step in .github/workflows/documenso-verification-gate.yml on a disposable migrated database with RUNNER_TEMP set to an absolute temporary directory. Keep the isolated coverage provider and Vitest versions in sync when upgrading. Run performance checks separately without instrumentation.
+
+## CI quality reports (R33-F15)
+
+The verification workflow compiles the translation catalogs, loads the application’s v2 OpenAPI document and compares each operation with `scripts/ci/studio-openapi-baseline.json`. The fingerprint includes the HTTP operation, shared components, path parameters, security and OpenAPI version. Server URLs are excluded. A description change can trigger a review. Additions are reported and removals or changes fail. Reports reject repeated method and path pairs and accept up to 256 operations in each snapshot.
+
+Run the following from the repository root with the native dependencies, generated Prisma client and a migrated, disposable PostgreSQL database on loopback.
+
+```sh
+npm run translate:compile
+node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-quality.test.ts
+```
+
+The test signs its measurements with an ephemeral Ed25519 key and verifies them through the live tenant-scoped API. It checks both aliases with 16 other tenants and times 80 in-process service reads at concurrency eight. The job summary shows the revision, drift counts, isolation results and measured P95. The 120 ms threshold applies only to this read fixture. The CI database is disposable. The ephemeral key has no authority in deployed environments.
+
+For an intentional API change, inspect the change in the running app's `/api/v2/openapi.json` and its compatibility impact. Save the reviewed JSON from that endpoint to a private temporary file. To produce a proposed baseline from that file, run the following command and review the resulting diff before updating the committed baseline.
+
+```sh
+node --import tsx --input-type=module -e 'import {readFileSync} from "node:fs"; import {studioContracts} from "./scripts/ci/studio-contracts.ts"; console.log(JSON.stringify(studioContracts(JSON.parse(readFileSync(process.argv[1],"utf8"))),null,2))' /tmp/reviewed-openapi.json > /tmp/proposed-contracts.json
+diff -u scripts/ci/studio-openapi-baseline.json /tmp/proposed-contracts.json
+```
+
+In a deployed Studio, configure `DOCUMENSO_CI_VERIFICATION_KEY` with a trusted producer's public Ed25519 key in SPKI PEM format. Keep the signing key outside pull request workflows. The producer signs the canonical JSON for `{tenantId, report}` after parsing defaults and before adding `evidenceSignature` in base64url. Submit through the organisation-scoped endpoint with a unique idempotency key. A verified signature identifies the original report. Status changes and waivers are distinct audit transitions. Removing the verification key prevents new passing verdicts. The CI fixture does not post to a deployed endpoint or sign with a deployment credential.

@@ -24,11 +24,17 @@ jobs:
   policy:
     name: Documenso Policy
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
+    outputs:
+      started: ${{ steps.clock.outputs.started }}
     permissions:
       contents: read
       pull-requests: read
     steps:
+      - name: Start quality budget
+        id: clock
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -64,13 +70,12 @@ jobs:
             node scripts/ci/verify-pr-evidence.mjs --diff /tmp/push.diff
           fi
 
-  verification-gate:
-    name: Documenso Verification Gate
-    needs:
-      - policy
-    if: always()
+  verification:
+    name: Studio tests and browser verification
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 8
+    outputs:
+      started: ${{ steps.clock.outputs.started }}
     services:
       postgres:
         image: postgres:15
@@ -86,11 +91,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Require Policy Job Success
-        if: needs.policy.result != 'success'
-        run: |
-          echo "Policy job did not succeed (result=${{ needs.policy.result }})"
-          exit 1
+      - name: Start quality budget
+        id: clock
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -249,9 +252,47 @@ jobs:
       - name: Pack and install the embedded host offline
         run: node scripts/ci/pack-embedded-host.mjs
 
+      - name: Measure API drift, tenant isolation and read latency
+        timeout-minutes: 8
+        run: |
+          npm run translate:compile
+          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-quality.test.ts
+
       - name: Validate mounted Studio features on disposable PostgreSQL
         env:
           CI: 'true'
         run: |
           npx playwright install --only-shell chromium
           node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-studio-browser.ts --disposable --mounted
+
+  verification-gate:
+    name: Documenso Verification Gate
+    needs: [policy, verification]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions: {}
+    steps:
+      - name: Require Policy Job Success
+        if: needs.policy.result != 'success'
+        run: |
+          echo "Policy job did not succeed (result=${{ needs.policy.result }})"
+          exit 1
+
+      - name: Require Studio verification success
+        if: needs.verification.result != 'success'
+        run: exit 1
+
+      - name: Enforce the eight-minute Studio pipeline budget
+        env:
+          POLICY_STARTED: ${{ needs.policy.outputs.started }}
+          VERIFICATION_STARTED: ${{ needs.verification.outputs.started }}
+        run: |
+          set -euo pipefail
+          [[ "$POLICY_STARTED" =~ ^[1-9][0-9]{9}$ && "$VERIFICATION_STARTED" =~ ^[1-9][0-9]{9}$ ]]
+          now=$(date +%s)
+          (( now >= POLICY_STARTED && now >= VERIFICATION_STARTED ))
+          started=$(( POLICY_STARTED < VERIFICATION_STARTED ? POLICY_STARTED : VERIFICATION_STARTED ))
+          elapsed=$(( now - started ))
+          echo "Policy and Studio verification took ${elapsed}s including runner queues. The budget is under 480s." >> "$GITHUB_STEP_SUMMARY"
+          (( elapsed < 480 ))
