@@ -1,13 +1,21 @@
-import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
 import { isAdmin } from '@documenso/lib/utils/is-admin';
-import { type MiddlewareFunction, redirect } from 'react-router';
+import { createContext, type MiddlewareFunction, redirect } from 'react-router';
 
-export const adminMiddleware: MiddlewareFunction = async ({ request }, next) => {
-  const { user } = await getOptionalSession(request);
+import { authenticatedActor } from './authenticated';
 
-  if (!user || !isAdmin(user)) {
+export const adminActorId = createContext<number>();
+
+export const adminMiddleware: MiddlewareFunction = async ({ context }, next) => {
+  const user = context.get(authenticatedActor);
+
+  if (!user || user.disabled || !isAdmin(user)) {
     throw redirect('/');
   }
 
-  return next();
+  context.set(adminActorId, user.id);
+  const response = await next();
+  if (response instanceof Response) {
+    response.headers.set('Cache-Control', 'private, no-store');
+  }
+  return response;
 };
