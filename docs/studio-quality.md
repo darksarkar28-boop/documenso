@@ -7,3 +7,11 @@ The server receives an Ed25519 SPKI PEM public key in DOCUMENSO_CI_VERIFICATION_
 Normalize the report with f15CreateSchema. Sign the UTF-8 canonicalJson of { tenantId, report } without evidenceSignature, then put the base64url Ed25519 signature in evidenceSignature. Use `node --import tsx scripts/report-quality.ts < signed-result.json` in the trusted job. The worker requires a complete 40-character Git SHA and verifies the signature before sending. An identical report uses the same idempotency key on retry. A mismatched tenant, receipt, commit or request hash fails reporting. Only a verified PASSED verdict exits successfully.
 
 On migrated loopback PostgreSQL run `npm run translate:compile` followed by `npm run with:env -- vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-quality.test.ts`. The test generates a fresh key pair and runs a real HTTP client and receiver without deployment credentials.
+
+## Studio coverage
+
+The workflow retains the ordinary JSON evidence run. It then installs the pinned coverage provider once and runs the foundation suite once under V8. A second instrumented suite exercises the signed quality report and OpenAPI comparison. The PDF and API checks use the same compiled translations.
+
+The coverage check merges the two reports by source location. F04, F06, F09, F11, F13 and F15 must each cover at least 85% of lines and 85% of statements across their own service and API modules. F09 also includes the ReBAC adapters. A missing source group, absent report or zero denominator fails the gate. The wall clock still counts runner queues and both jobs must pass.
+
+To reproduce the coverage run, use the disposable database and compiled translations described above. Run the coverage step from `.github/workflows/documenso-verification-gate.yml` with `RUNNER_TEMP` pointing to a writable temporary directory. The two Istanbul JSON reports are in the `foundation` and `quality` subdirectories of the generated coverage directory.
