@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 
@@ -18,7 +18,7 @@ export type TenantPolicy = {
 };
 
 export const postgresTenantPolicy = (
-  db: Pick<PrismaClient, '$transaction' | '$executeRaw'>,
+  db: Pick<PrismaClient, '$queryRaw' | '$executeRaw'>,
   capacity = 60,
   refillPerSecond = 30,
 ): TenantPolicy => {
@@ -26,28 +26,32 @@ export const postgresTenantPolicy = (
     throw new RangeError('Invalid tenant quota');
   }
 
+  // PostgreSQL serializes conflicting upserts. Anchor the refill to one
+  // timestamp and never wind the clock back when requests arrive out of order.
+  const available = Prisma.sql`LEAST(${capacity}::float8, bucket.tokens +
+    GREATEST(0, EXTRACT(EPOCH FROM excluded.refilled_at - bucket.refilled_at)::float8) * ${refillPerSecond}::float8)`;
+  const degraded = Prisma.sql`(SELECT count(*) FROM unnest(bucket.failures) AS f(ts)
+    WHERE ts > statement_timestamp() - ${CIRCUIT_OPEN_WINDOW_MS} * interval '1 ms') >= ${CIRCUIT_FAILURE_THRESHOLD}`;
   return {
-    admit: async (tenant) =>
-      db.$transaction(async (tx) => {
-        // Row locks serialize refill and debit across pods. Use the database clock to avoid host skew.
-        await tx.$executeRaw`INSERT INTO documenso_prod_tenant_limits (tenant_id,tokens,refilled_at)
-        VALUES (${tenant}, ${capacity}, clock_timestamp()) ON CONFLICT (tenant_id) DO NOTHING`;
-        const [row] = await tx.$queryRaw<{ tokens: number; elapsed: number; degraded: boolean }[]>`
-        SELECT tokens, EXTRACT(EPOCH FROM clock_timestamp() - refilled_at)::float8 AS elapsed,
-          (SELECT count(*) FROM unnest(failures) AS f(ts)
-           WHERE ts > clock_timestamp() - ${CIRCUIT_OPEN_WINDOW_MS} * interval '1 ms') >= ${CIRCUIT_FAILURE_THRESHOLD} AS degraded
-        FROM documenso_prod_tenant_limits WHERE tenant_id = ${tenant} FOR UPDATE`;
-        if (row.degraded) {
-          return { status: 503 as const, remaining: 0 };
-        }
-        const available = Math.min(capacity, row.tokens + Math.max(0, row.elapsed) * refillPerSecond);
-        if (available < 1) {
-          return { status: 429 as const, remaining: 0 };
-        }
-        await tx.$executeRaw`UPDATE documenso_prod_tenant_limits SET tokens = ${available - 1},
-        refilled_at = clock_timestamp() WHERE tenant_id = ${tenant}`;
-        return { status: 200 as const, remaining: Math.floor(available - 1) };
-      }),
+    admit: async (tenant) => {
+      const [row] = await db.$queryRaw<{ tokens: number }[]>`
+        INSERT INTO documenso_prod_tenant_limits AS bucket (tenant_id, tokens, refilled_at)
+        VALUES (${tenant}, ${capacity - 1}, statement_timestamp())
+        ON CONFLICT (tenant_id) DO UPDATE
+        SET tokens = ${available} - 1,
+            refilled_at = GREATEST(bucket.refilled_at, excluded.refilled_at)
+        WHERE ${available} >= 1 AND NOT (${degraded})
+        RETURNING tokens`;
+      if (row) {
+        return { status: 200, remaining: Math.floor(row.tokens) };
+      }
+      // Only denied callers need another round trip to distinguish the cause.
+      // The admission decision is final even if the window closes in between.
+      const [reason] = await db.$queryRaw<{ degraded: boolean }[]>`
+        SELECT ${degraded} AS degraded FROM documenso_prod_tenant_limits AS bucket
+          WHERE tenant_id=${tenant}`;
+      return { status: !reason || reason.degraded ? 503 : 429, remaining: 0 };
+    },
     recordFailure: async (tenant) => {
       await db.$executeRaw`UPDATE documenso_prod_tenant_limits
         SET failures = array_prepend(clock_timestamp()::timestamptz, failures[1:${CIRCUIT_FAILURE_THRESHOLD - 1}])

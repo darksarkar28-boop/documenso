@@ -36,6 +36,10 @@ export type PrismaModelDelegate = {
     orderBy?: Record<string, 'asc' | 'desc'>;
     take?: number;
   }) => Promise<FeatureStateRow[]>;
+  updateManyAndReturn?: (args: {
+    where: Record<string, unknown>;
+    data: Record<string, unknown>;
+  }) => Promise<FeatureStateRow[]>;
   updateMany: (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => Promise<{ count: number }>;
 };
 
@@ -256,18 +260,18 @@ export const createFeatureStateRepository = <K extends string>(
     }
   };
 
-  const updateWithOptimisticLock = async (input: {
+  const updateWithOptimisticLock = (input: {
     tenantId: string;
     id: string;
     expectedVersion: number;
+    observedPlacement?: FeatureStateRow;
     status: string;
     payloadJson: Record<string, unknown>;
     auditChecksum: string;
   }): Promise<OptimisticUpdateOutcome> => {
-    return await prismaClient.$transaction(async (tx): Promise<OptimisticUpdateOutcome> => {
-      const model = tx[modelKey];
+    const save = async (model: PrismaModelDelegate, observed?: FeatureStateRow): Promise<OptimisticUpdateOutcome> => {
       const where = { id: input.id, tenant_id: input.tenantId, deleted_at: null };
-      const existing = await model.findFirst({ where });
+      const existing = observed ?? (await model.findFirst({ where }));
       if (!existing) {
         return { ok: false, reason: 'NOT_FOUND' };
       }
@@ -296,15 +300,33 @@ export const createFeatureStateRepository = <K extends string>(
       ) {
         return { ok: false, reason: 'INVALID_AUDIT_CHAIN' };
       }
-      const { count } = await model.updateMany({
-        where: { ...where, version: input.expectedVersion, audit_checksum: existing.audit_checksum },
-        data: {
-          status: input.status,
-          version: input.expectedVersion + 1,
-          payload_json: input.payloadJson,
-          audit_checksum: input.auditChecksum,
-        },
-      });
+      const data = {
+        status: input.status,
+        version: input.expectedVersion + 1,
+        payload_json: input.payloadJson,
+        audit_checksum: input.auditChecksum,
+      };
+      const match = {
+        ...where,
+        version: input.expectedVersion,
+        audit_checksum: existing.audit_checksum,
+      };
+      if (observed && model.updateManyAndReturn) {
+        // Reuse the authorized placement read only if the entire audited
+        // snapshot still matches. PostgreSQL compares and returns it atomically.
+        const [record] = await model.updateManyAndReturn({
+          where: {
+            ...match,
+            status: observed.status,
+            payload_json: {
+              equals: observed.payload_json,
+            },
+          },
+          data,
+        });
+        return record ? { ok: true, record } : { ok: false, reason: 'VERSION_CONFLICT' };
+      }
+      const { count } = await model.updateMany({ where: match, data });
       if (!count) {
         return { ok: false, reason: 'VERSION_CONFLICT' };
       }
@@ -313,7 +335,19 @@ export const createFeatureStateRepository = <K extends string>(
         throw new Error('Updated state disappeared inside transaction');
       }
       return { ok: true, record };
-    });
+    };
+    const observed = input.observedPlacement;
+    if (
+      featureCode === 'R33-F03' &&
+      observed &&
+      observed.tenant_id === input.tenantId &&
+      observed.id === input.id &&
+      !observed.deleted_at &&
+      delegate.updateManyAndReturn
+    ) {
+      return save(delegate, observed);
+    }
+    return prismaClient.$transaction((tx) => save(tx[modelKey]));
   };
 
   const softDeletePreservingLedger = async (input: {
