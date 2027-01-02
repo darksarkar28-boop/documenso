@@ -150,6 +150,12 @@ const run = async () => {
           );
         }
         await page.reload();
+        if (id === 'R33-F15') {
+          const summary = page.getByRole('region', { name: 'Quality reports' });
+          await expect(summary).toContainText('Unverified source');
+          await expect(summary).toContainText('1 ms / 120 ms');
+          await expect(summary).toContainText('suite-name-01');
+        }
         if (id === 'R33-F17') {
           const catalog = page.getByRole('region', { name: 'Storage catalog' });
           await expect(catalog).toContainText('No verified archive');

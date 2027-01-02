@@ -24,11 +24,17 @@ jobs:
   policy:
     name: Documenso Policy
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
+    outputs:
+      started: ${{ steps.clock.outputs.started }}
     permissions:
       contents: read
       pull-requests: read
     steps:
+      - name: Start quality budget
+        id: clock
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -64,13 +70,12 @@ jobs:
             node scripts/ci/verify-pr-evidence.mjs --diff /tmp/push.diff
           fi
 
-  verification-gate:
-    name: Documenso Verification Gate
-    needs:
-      - policy
-    if: always()
+  verification:
+    name: Studio tests and browser verification
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 8
+    outputs:
+      started: ${{ steps.clock.outputs.started }}
     services:
       postgres:
         image: postgres:15
@@ -86,11 +91,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Require Policy Job Success
-        if: needs.policy.result != 'success'
-        run: |
-          echo "Policy job did not succeed (result=${{ needs.policy.result }})"
-          exit 1
+      - name: Start quality budget
+        id: clock
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
@@ -130,44 +133,34 @@ jobs:
           npm run prisma:migrate-deploy
 
       - name: Typecheck production foundation and batches
-        run: npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node core/prod-foundation/*.ts core/prod-batch-*/*.ts core/prod-batch-*/__tests__/*.ts
+        run: npx tsc --noEmit --strict --verbatimModuleSyntax --target ES2022 --module ESNext --moduleResolution Bundler --esModuleInterop --resolveJsonModule --skipLibCheck --types node core/prod-foundation/*.ts core/prod-batch-*/*.ts core/prod-batch-*/__tests__/*.ts scripts/ci/studio-coverage.ts scripts/ci/studio-coverage.test.ts
 
       - name: Run Policy, Auth Guard, and Production Feature Tests (JSON Report)
         run: |
           npm run with:env -- vitest run --config core/prod-foundation/vitest.config.ts --reporter=json --outputFile=/tmp/documenso-gate-report.json
           node scripts/ci/verify-pr-evidence.mjs --test-report /tmp/documenso-gate-report.json
 
-      - name: Enforce F06 unit coverage on the service and API
+      - name: Check feature coverage, signed API drift, tenant isolation and read latency
         shell: bash
+        timeout-minutes: 8
         run: |
           set -euo pipefail
-          coverage_root="$(mktemp -d "$RUNNER_TEMP/F06-coverage.XXXXXX")"
+          coverage_root="$(mktemp -d "$RUNNER_TEMP/studio-coverage.XXXXXX")"
           test "$(node -p "require('vitest/package.json').version")" = 4.1.12
-          npm install --prefix "$coverage_root" --no-fund --no-audit --ignore-scripts --package-lock=false @vitest/coverage-v8@4.1.12 vitest@4.1.12
+          npm install --prefix "$coverage_root" --no-fund --no-audit --ignore-scripts --package-lock=false @vitest/coverage-v8@4.1.12 vitest@4.1.12 istanbul-lib-coverage@3.2.2
           ln -sT "$coverage_root/node_modules/@vitest/coverage-v8" node_modules/@vitest/coverage-v8
           trap 'unlink node_modules/@vitest/coverage-v8' EXIT
-          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --silent --no-file-parallelism --config core/prod-foundation/vitest.config.ts --coverage.enabled --coverage.provider=v8 --coverage.include='core/prod-batch-2/f06_*.ts' --coverage.include='apps/remix/server/api/prod-batch-2/f06-*.ts' --coverage.thresholds.lines=85 --coverage.thresholds.statements=85 --coverage.reportsDirectory="$coverage_root/report" --coverage.reporter=text --coverage.reporter=json-summary
-          node -e 'const {total}=require(process.argv[1]); if (!(total.lines.total>0 && total.statements.total>0)) throw Error("Missing F06 coverage")' "$coverage_root/report/coverage-summary.json"
+          npm run translate:compile
+          node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/studio-coverage.ts "$coverage_root"
+          test -s "$coverage_root/foundation/coverage-final.json"
+          test -s "$coverage_root/quality/coverage-final.json"
 
       - name: Verify calculated values in the sealed PDF overlay
         run: |
-          npm run translate:compile
           node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-formula-pdf.test.ts
 
       - name: Check indexed formula queries on ten million rows and verify disk spill
         run: MALLOC_ARENA_MAX=4 node_modules/.bin/dotenv -e .env -- node --max-old-space-size=192 --max-semi-space-size=12 --import tsx scripts/ci/verify-formula-scale.ts --disposable
-
-      - name: Enforce F09 unit coverage on the service and API
-        shell: bash
-        run: |
-          set -euo pipefail
-          coverage_root="$(mktemp -d "$RUNNER_TEMP/F09-coverage.XXXXXX")"
-          test "$(node -p "require('vitest/package.json').version")" = 4.1.12
-          npm install --prefix "$coverage_root" --no-fund --no-audit --ignore-scripts --package-lock=false @vitest/coverage-v8@4.1.12 vitest@4.1.12
-          ln -sT "$coverage_root/node_modules/@vitest/coverage-v8" node_modules/@vitest/coverage-v8
-          trap 'unlink node_modules/@vitest/coverage-v8' EXIT
-          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --silent --no-file-parallelism --config core/prod-foundation/vitest.config.ts --coverage.enabled --coverage.provider=v8 --coverage.include='core/prod-batch-2/f09_*.ts' --coverage.include='apps/remix/server/api/prod-batch-2/f09-*.ts' --coverage.include='auth/rebac/**/*.ts' --coverage.thresholds.lines=85 --coverage.thresholds.statements=85 --coverage.reportsDirectory="$coverage_root/report" --coverage.reporter=text --coverage.reporter=json-summary
-          node -e 'const {total}=require(process.argv[1]); if (!(total.lines.total>0 && total.statements.total>0)) throw Error("Missing F09 coverage")' "$coverage_root/report/coverage-summary.json"
 
       - name: Verify fail-closed document writes with the real update service
         run: node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-rebac-writes.test.ts
@@ -184,18 +177,6 @@ jobs:
           trap 'docker rm -f "$container" >/dev/null' EXIT
           export DOCUMENSO_SPICEDB_ORIGIN="http://$(docker port "$container" 8443/tcp)"
           node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-spicedb.ts --disposable
-
-      - name: Enforce F11 unit coverage on the service and API
-        shell: bash
-        run: |
-          set -euo pipefail
-          coverage_root="$(mktemp -d "$RUNNER_TEMP/F11-coverage.XXXXXX")"
-          test "$(node -p "require('vitest/package.json').version")" = 4.1.12
-          npm install --prefix "$coverage_root" --no-fund --no-audit --ignore-scripts --package-lock=false @vitest/coverage-v8@4.1.12 vitest@4.1.12
-          ln -sT "$coverage_root/node_modules/@vitest/coverage-v8" node_modules/@vitest/coverage-v8
-          trap 'unlink node_modules/@vitest/coverage-v8' EXIT
-          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --silent --no-file-parallelism --config core/prod-foundation/vitest.config.ts --coverage.enabled --coverage.provider=v8 --coverage.include='core/prod-batch-3/f11_*.ts' --coverage.include='apps/remix/server/api/prod-batch-3/f11-*.ts' --coverage.thresholds.lines=85 --coverage.thresholds.statements=85 --coverage.reportsDirectory="$coverage_root/report" --coverage.reporter=text --coverage.reporter=json-summary
-          node -e 'const {total}=require(process.argv[1]); if (!(total.lines.total>0 && total.statements.total>0)) throw Error("Missing F11 coverage")' "$coverage_root/report/coverage-summary.json"
 
       - name: Verify scoped telemetry against a disposable OpenTelemetry collector
         env:
@@ -219,49 +200,13 @@ jobs:
             exit 1
           fi
 
-      - name: Enforce F13 unit coverage on the service and API
-        shell: bash
-        run: |
-          set -euo pipefail
-          coverage_root="$(mktemp -d "$RUNNER_TEMP/F13-coverage.XXXXXX")"
-          test "$(node -p "require('vitest/package.json').version")" = 4.1.12
-          npm install --prefix "$coverage_root" --no-fund --no-audit --ignore-scripts --package-lock=false @vitest/coverage-v8@4.1.12 vitest@4.1.12
-          ln -sT "$coverage_root/node_modules/@vitest/coverage-v8" node_modules/@vitest/coverage-v8
-          trap 'unlink node_modules/@vitest/coverage-v8' EXIT
-          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --silent --no-file-parallelism --config core/prod-foundation/vitest.config.ts --coverage.enabled --coverage.provider=v8 --coverage.include='core/prod-batch-3/f13_*.ts' --coverage.include='apps/remix/server/api/prod-batch-3/f13-*.ts' --coverage.thresholds.lines=85 --coverage.thresholds.statements=85 --coverage.reportsDirectory="$coverage_root/report" --coverage.reporter=text --coverage.reporter=json-summary
-          node -e 'const {total}=require(process.argv[1]); if (!(total.lines.total>0 && total.statements.total>0)) throw Error("Missing F13 coverage")' "$coverage_root/report/coverage-summary.json"
-
       - name: Verify durable event enqueue latency
         run: CI=true node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-cloudevent-enqueue.ts --disposable
-
-      - name: Enforce F17 unit coverage on the service and API
-        shell: bash
-        run: |
-          set -euo pipefail
-          coverage_root="$(mktemp -d "$RUNNER_TEMP/F17-coverage.XXXXXX")"
-          test "$(node -p "require('vitest/package.json').version")" = 4.1.12
-          npm install --prefix "$coverage_root" --no-fund --no-audit --ignore-scripts --package-lock=false @vitest/coverage-v8@4.1.12 vitest@4.1.12
-          ln -sT "$coverage_root/node_modules/@vitest/coverage-v8" node_modules/@vitest/coverage-v8
-          trap 'unlink node_modules/@vitest/coverage-v8' EXIT
-          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --silent --no-file-parallelism --config core/prod-foundation/vitest.config.ts --coverage.enabled --coverage.provider=v8 --coverage.include='core/prod-batch-4/f17_*.ts' --coverage.include='apps/remix/server/api/prod-batch-4/f17-*.ts' --coverage.include='db/storage/**/*.ts' --coverage.thresholds.lines=85 --coverage.thresholds.statements=85 --coverage.reportsDirectory="$coverage_root/report" --coverage.reporter=text --coverage.reporter=json-summary
-          node -e 'const {total}=require(process.argv[1]); if (!(total.lines.total>0 && total.statements.total>0)) throw Error("Missing F17 coverage")' "$coverage_root/report/coverage-summary.json"
 
       - name: Restore partitioned PostgreSQL fixtures into a separate database
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
         run: node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/studio-recovery.ts --disposable "$POSTGRES_CONTAINER"
-
-      - name: Enforce F04 unit coverage on the service and API
-        shell: bash
-        run: |
-          set -euo pipefail
-          coverage_root="$(mktemp -d "$RUNNER_TEMP/F04-coverage.XXXXXX")"
-          test "$(node -p "require('vitest/package.json').version")" = 4.1.12
-          npm install --prefix "$coverage_root" --no-fund --no-audit --ignore-scripts --package-lock=false @vitest/coverage-v8@4.1.12 vitest@4.1.12
-          ln -sT "$coverage_root/node_modules/@vitest/coverage-v8" node_modules/@vitest/coverage-v8
-          trap 'unlink node_modules/@vitest/coverage-v8' EXIT
-          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --silent --no-file-parallelism --config core/prod-foundation/vitest.config.ts --coverage.enabled --coverage.provider=v8 --coverage.include='core/prod-batch-1/f04_*.ts' --coverage.include='apps/remix/server/api/prod-batch-1/f04-*.ts' --coverage.thresholds.lines=85 --coverage.thresholds.statements=85 --coverage.reportsDirectory="$coverage_root/report" --coverage.reporter=text --coverage.reporter=json-summary
-          node -e 'const {total}=require(process.argv[1]); if (!(total.lines.total>0 && total.statements.total>0)) throw Error("Missing F04 coverage")' "$coverage_root/report/coverage-summary.json"
 
       - name: Pack and install the embedded host offline
         run: node scripts/ci/pack-embedded-host.mjs
@@ -272,3 +217,35 @@ jobs:
         run: |
           npx playwright install --only-shell chromium
           node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-studio-browser.ts --disposable --mounted
+
+  verification-gate:
+    name: Documenso Verification Gate
+    needs: [policy, verification]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions: {}
+    steps:
+      - name: Require Policy Job Success
+        if: needs.policy.result != 'success'
+        run: |
+          echo "Policy job did not succeed (result=${{ needs.policy.result }})"
+          exit 1
+
+      - name: Require Studio verification success
+        if: needs.verification.result != 'success'
+        run: exit 1
+
+      - name: Enforce the eight-minute Studio pipeline budget
+        env:
+          POLICY_STARTED: ${{ needs.policy.outputs.started }}
+          VERIFICATION_STARTED: ${{ needs.verification.outputs.started }}
+        run: |
+          set -euo pipefail
+          [[ "$POLICY_STARTED" =~ ^[1-9][0-9]{9}$ && "$VERIFICATION_STARTED" =~ ^[1-9][0-9]{9}$ ]]
+          now=$(date +%s)
+          (( now >= POLICY_STARTED && now >= VERIFICATION_STARTED ))
+          started=$(( POLICY_STARTED < VERIFICATION_STARTED ? POLICY_STARTED : VERIFICATION_STARTED ))
+          elapsed=$(( now - started ))
+          echo "Policy and Studio verification took ${elapsed}s including runner queues. The budget is under 480s." >> "$GITHUB_STEP_SUMMARY"
+          (( elapsed < 480 ))
