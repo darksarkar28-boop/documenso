@@ -203,6 +203,30 @@ describe('PostgreSQL foundation', () => {
     }
   });
 
+  it('debits exactly one shared bucket across competing admissions without charging blocked requests', async () => {
+    const tenant = randomUUID();
+    const policies = [postgresTenantPolicy(db, 8, 0.01), postgresTenantPolicy(db, 8, 0.01)];
+    try {
+      const burst = await Promise.all(Array.from({ length: 32 }, (_, i) => policies[i % 2].admit(tenant)));
+      expect(
+        burst
+          .filter((r) => r.status === 200)
+          .map((r) => r.remaining)
+          .sort(),
+      ).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+      expect(burst.filter((r) => r.status === 429)).toHaveLength(24);
+      await Promise.all(Array.from({ length: 5 }, () => policies[0].recordFailure(tenant)));
+      await db.$executeRaw`UPDATE documenso_prod_tenant_limits SET tokens=8 WHERE tenant_id=${tenant}`;
+      expect((await policies[1].admit(tenant)).status).toBe(503);
+      const [saved] = await db.$queryRaw<
+        { tokens: number }[]
+      >`SELECT tokens FROM documenso_prod_tenant_limits WHERE tenant_id=${tenant}`;
+      expect(saved.tokens).toBe(8);
+    } finally {
+      await db.$executeRaw`DELETE FROM documenso_prod_tenant_limits WHERE tenant_id=${tenant}`;
+    }
+  });
+
   it('shares rate limits and failure windows across independent instances and recovers after expiry', async () => {
     const a = postgresTenantPolicy(db, 2, 0.01);
     const b = postgresTenantPolicy(db, 2, 0.01);

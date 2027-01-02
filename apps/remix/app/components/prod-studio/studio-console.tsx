@@ -2,6 +2,7 @@ import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DeliveryStatus } from './delivery-status';
 import type { StudioFeature } from './features';
+import { OcrImport } from './ocr-import';
 import { PermissionCheck } from './permission-check';
 import { SdkGrantAction, SdkGrantFields } from './sdk-grant-fields';
 import { ServiceHealth } from './service-health';
@@ -423,6 +424,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           </div>
         </div>
 
+        {activeFeature.id === 'R33-F03' && <OcrImport source={createPayloadText} onApply={setCreatePayloadText} />}
         {activeFeature.id === 'R33-F16' ? (
           <SdkGrantFields source={createPayloadText} onChange={setCreatePayloadText} />
         ) : (
