@@ -72,6 +72,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 16379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
       postgres:
         image: postgres:15
         env:
@@ -272,6 +279,16 @@ jobs:
       - name: Pack and install the embedded host offline
         run: node scripts/ci/pack-embedded-host.mjs
 
+      - name: Check versioned benchmark reads across Redis replicas and outages
+        run: node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-cache.test.ts
+
+      - name: Verify live admin document revisions and 40 percent P95 savings
+        run: node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-document-cache.test.ts
+
+      - name: Check signed admin document HTTP latency and session revocation
+        run: |
+          export NEXTAUTH_SECRET="$(openssl rand -hex 32)"
+          node_modules/.bin/dotenv -e .env -- node_modules/.bin/vitest run --config packages/lib/vitest.config.ts scripts/ci/studio-admin-http.test.ts
       - name: Generate and check four SDK grant discovery clients
         run: |
           if ! command -v protoc >/dev/null; then

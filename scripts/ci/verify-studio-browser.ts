@@ -6,17 +6,66 @@ import { formatSecureCookieName } from '@documenso/lib/constants/auth';
 import { logger } from '@documenso/lib/utils/logger';
 import { prisma } from '@documenso/prisma';
 import { serve } from '@hono/node-server';
-import { chromium, expect } from '@playwright/test';
+import { type Browser, chromium, expect } from '@playwright/test';
 import { build } from 'esbuild';
 import { Hono } from 'hono';
 import { serializeSigned } from 'hono/utils/cookie';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
 import { features } from '../../apps/remix/app/components/prod-studio/features';
 import { createLiveDocumensoAuthGuard } from '../../apps/remix/server/api/prod-auth-guard';
 import { csrfMiddleware } from '../../apps/remix/server/csrf-middleware';
 import type { HonoEnv } from '../../apps/remix/server/router';
 import { needsEnvelope, seedStudioAdmin, seedStudioEnvelope } from '../../core/prod-foundation/studio-fixtures';
 import { postgresTenantPolicy, protectProductionMutations } from '../../core/prod-foundation/tenant-policy';
+import { AdminStreamFixture } from './admin-document-stream-fixture';
 import { verifyEmbeddedHost } from './verify-embedded-host';
+
+const verifyAdminStream = async (browser: Browser) => {
+  const markup = renderToString(createElement(AdminStreamFixture));
+  const bundle = await build({
+    bundle: true,
+    write: false,
+    jsx: 'automatic',
+    stdin: {
+      loader: 'tsx',
+      resolveDir: process.cwd(),
+      contents: `
+        import {hydrateRoot} from 'react-dom/client';
+        import {AdminStreamFixture} from './scripts/ci/admin-document-stream-fixture';
+        hydrateRoot(document.getElementById('app'), <AdminStreamFixture />, {
+          onRecoverableError() { document.body.dataset.hydrationError = 'true'; }
+        });`,
+    },
+    define: { 'process.env.NODE_ENV': '"production"' },
+  });
+  const page = await browser.newPage();
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  try {
+    await page.setContent('<div id="app">' + markup + '</div>');
+    await expect(page.getByRole('heading')).toHaveText('First private document');
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+    await click('Open second');
+    await expect(page.getByRole('status')).toHaveText('Loading document');
+    await expect(page.getByText('First private document')).toHaveCount(0);
+    await click('Reject');
+    await expect(page.getByRole('alert')).toContainText('Unable to load this document');
+    await expect(page.getByRole('link', { name: 'Back to documents' })).toHaveAttribute('href', '/admin/documents');
+    await expect(page.locator('#app')).not.toContainText('sensitive rejection detail');
+    await click('Open third');
+    await expect(page.getByRole('status')).toHaveText('Loading document');
+    await click('Resolve');
+    await expect(page.getByRole('heading')).toHaveText('Next private document');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(page.locator('body')).not.toHaveAttribute('data-hydration-error', 'true');
+    expect(errors).toEqual([]);
+    console.log('Admin stream SSR, hydration, rejection and navigation recovery passed');
+  } finally {
+    await page.close();
+  }
+};
 
 const run = async () => {
   const args = process.argv.slice(3);
@@ -97,6 +146,9 @@ const run = async () => {
       executablePath: args.find((arg) => arg.startsWith('--chromium='))?.slice('--chromium='.length),
     });
     try {
+      if (ids.includes('R33-F21')) {
+        await verifyAdminStream(browser);
+      }
       const origin = `http://127.0.0.1:${address.port}`;
       process.env.NEXT_PUBLIC_WEBAPP_URL = origin;
       const { user, groupId } = await seedStudioAdmin(tenantId);
@@ -167,6 +219,9 @@ const run = async () => {
           await expect(catalog).toContainText('365 days requested');
           await expect(catalog).toContainText('envelopes');
         }
+        if (id === 'R33-F21') {
+          await expect(page.getByRole('region', { name: 'Reported latency' })).toContainText('/reports/:id');
+        }
         await page.getByRole('checkbox', { name: 'Use roadmap alias path' }).check();
         if (id === 'R33-F06') {
           await page.getByText('Calculated values', { exact: true }).click();
@@ -188,6 +243,9 @@ const run = async () => {
         const progress = page.getByRole('complementary', { name: 'Live progress' });
         await expect(progress).toContainText('Version 1 ·');
         await page.getByRole('button', { name: 'Update', exact: true }).click();
+        if (id === 'R33-F21') {
+          await page.getByRole('combobox', { name: /Benchmark status/ }).selectOption('PURGED');
+        }
         if (id === 'R33-F16') {
           await expect(page.getByLabel('Grant action')).toHaveValue('ROTATING');
         }
@@ -196,6 +254,9 @@ const run = async () => {
         await expect(progress).toContainText('Version 2 ·');
         if (id === 'R33-F09') {
           await expect(page.getByRole('status', { name: 'Permission decision' })).toHaveCount(0);
+        }
+        if (id === 'R33-F21') {
+          await expect(progress).toContainText('PURGED');
         }
         if (id === 'R33-F16') {
           await expect(page.locator('#issued-credential')).toHaveValue(/^sdk_[A-Za-z0-9_-]{43}$/);
