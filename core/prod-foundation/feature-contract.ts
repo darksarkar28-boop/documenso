@@ -127,6 +127,9 @@ export const verifyStudioFeature = (
           expect((await create(path, access(other))).status).toBe(404);
           expect((await create(path, access(tenant, 'admin', 300, String(secondUserId)))).status).toBe(404);
           expect((await create(path, headers, { documentId: randomUUID() })).status).toBe(404);
+          if (featureId === 'R33-F01') {
+            expect((await create(path, headers, { signerEmail: 'intruder@example.org' })).status).toBe(404);
+          }
           if (featureId === 'R33-F04') {
             expect((await create(path, headers, { signerEmail: 'intruder@example.org' })).status).toBe(404);
             expect((await create(path, headers, { scope: 'COMPLETED_ONLY' })).status).toBe(404);
@@ -135,7 +138,7 @@ export const verifyStudioFeature = (
             expect((await create(path, headers, { templateId: documentId })).status).toBe(404);
           }
         }
-        if (featureId !== 'R33-F04') {
+        if (featureId !== 'R33-F04' && featureId !== 'R33-F01') {
           await prisma.envelope.update({ where: { id: documentId }, data: { status: 'PENDING' } });
           try {
             expect((await create(apiPath)).status).toBe(404);
