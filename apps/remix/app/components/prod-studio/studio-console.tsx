@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DeliveryStatus } from './delivery-status';
 import type { StudioFeature } from './features';
 import { PermissionCheck } from './permission-check';
+import { QualitySummary } from './quality-summary';
 import { SdkGrantAction, SdkGrantFields } from './sdk-grant-fields';
 import { ServiceHealth } from './service-health';
 import { StorageSummary } from './storage-summary';
@@ -389,6 +390,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
         <ServiceHealth key={JSON.stringify([activeEndpoint, tenantId])} endpoint={activeEndpoint} tenantId={tenantId} />
       )}
 
+      {activeFeature.id === 'R33-F15' && uiState.kind === 'success' && <QualitySummary records={uiState.records} />}
       {activeFeature.id === 'R33-F17' && uiState.kind === 'success' && <StorageSummary records={uiState.records} />}
       {feedback !== null && (
         <div

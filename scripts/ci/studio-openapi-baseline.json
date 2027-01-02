@@ -1,0 +1,447 @@
+[
+  {
+    "path": "/document",
+    "method": "GET",
+    "responseHash": "8630b8103c2aea1b34f0397a8ec1d5d2610fb599cd98397065ee13fc83ab066d"
+  },
+  {
+    "path": "/document/attachment",
+    "method": "GET",
+    "responseHash": "45eb81695c8e804be6b0abee4574c865a8dec057b26821cc1fd18d6bc7e56998"
+  },
+  {
+    "path": "/document/attachment/create",
+    "method": "POST",
+    "responseHash": "249d3152ac71d75f0c3694eea8fbf0b9f98082044406ffb2837433ede1a28887"
+  },
+  {
+    "path": "/document/attachment/delete",
+    "method": "POST",
+    "responseHash": "344bd8665450a4ae489b47d4abc0c6e4166ce99379bdf17f50839cdd42e19106"
+  },
+  {
+    "path": "/document/attachment/update",
+    "method": "POST",
+    "responseHash": "963d38558da6c3fcefdc0b36abf274efef143925309f2ee067527f08a2ce1510"
+  },
+  {
+    "path": "/document/create",
+    "method": "POST",
+    "responseHash": "e3d651be9dc25c4d11077e37d365c1c8b3cff1d7c22e50716c5f221988ed9f21"
+  },
+  {
+    "path": "/document/create/beta",
+    "method": "POST",
+    "responseHash": "4d9ff57233389e39eaace0f8a15da0193b83155cb253eb3ac37746966606a857"
+  },
+  {
+    "path": "/document/delete",
+    "method": "POST",
+    "responseHash": "2e4f0fa73821206f7a97ab8cf7ab0531b96dfd5aa874aff9784711ce30dc114b"
+  },
+  {
+    "path": "/document/distribute",
+    "method": "POST",
+    "responseHash": "a06c1273d1a2bad3088f333f3b3314671f12dfa8d305b69cda9cda6fbf3d36c5"
+  },
+  {
+    "path": "/document/duplicate",
+    "method": "POST",
+    "responseHash": "5fa9cd3523f06e709a31aea1d785446c93421b111de15961b70723c391000a85"
+  },
+  {
+    "path": "/document/field/create",
+    "method": "POST",
+    "responseHash": "daabae248be7629bf25752b3d2cbc50ddf881daab5cd0a4345c21549e074108e"
+  },
+  {
+    "path": "/document/field/create-many",
+    "method": "POST",
+    "responseHash": "14e2f477e96525e4ea6f1f5b6aace71a0ab2f0035a29beaed4bc9bb386309cf7"
+  },
+  {
+    "path": "/document/field/delete",
+    "method": "POST",
+    "responseHash": "557d52954781b6927fa9f3c91d1242b8d37cb9eed8c0bfa085188492452b0381"
+  },
+  {
+    "path": "/document/field/update",
+    "method": "POST",
+    "responseHash": "1b059bb03bbecbd6a8d3bb242fe4bea76def707278d7e64b9b3a04c33ad12a21"
+  },
+  {
+    "path": "/document/field/update-many",
+    "method": "POST",
+    "responseHash": "34b244c3397c7e378f34b62eedec16b017a6f96ef2226fc8fefabe01a8abac24"
+  },
+  {
+    "path": "/document/field/{fieldId}",
+    "method": "GET",
+    "responseHash": "c395b3655d58fe078840a5e674096192c9f6b0e99e6b6b3f39312207b8a275ba"
+  },
+  {
+    "path": "/document/get-many",
+    "method": "POST",
+    "responseHash": "05a4e5d2ada2757e61e27b9df8e7878b491f5d8ca53d0054fcb7839eacd5fa90"
+  },
+  {
+    "path": "/document/recipient/create",
+    "method": "POST",
+    "responseHash": "ca8d82b704119485b6d41a01ea6e2fcaaf3d71fad4a7427991622772969fc345"
+  },
+  {
+    "path": "/document/recipient/create-many",
+    "method": "POST",
+    "responseHash": "9a49be0eedd27e3035392daaccabd4a73db6ac0c9908dfd501934b376ce1c9e5"
+  },
+  {
+    "path": "/document/recipient/delete",
+    "method": "POST",
+    "responseHash": "1fb801731f19e5a5d055d6385fcf29003ebd18f0100a62b34c080c1370fccd20"
+  },
+  {
+    "path": "/document/recipient/update",
+    "method": "POST",
+    "responseHash": "61dc64eec577cd9b2fbbc83977c6b7c2055af1007ba47d8eb688644b64be4345"
+  },
+  {
+    "path": "/document/recipient/update-many",
+    "method": "POST",
+    "responseHash": "edb268bb67bf10b43213eaeccb3fad6f91125b533d71a0d8897f20b7522e91e7"
+  },
+  {
+    "path": "/document/recipient/{recipientId}",
+    "method": "GET",
+    "responseHash": "c8734e1a875483f78c63e7ce5702919b4d35f6dc88a672d929980c6bef9894b2"
+  },
+  {
+    "path": "/document/redistribute",
+    "method": "POST",
+    "responseHash": "4859d6ab2c2187f50710ed68aa9fb5bca8a4687e599f0af4d82adad0f1d66176"
+  },
+  {
+    "path": "/document/update",
+    "method": "POST",
+    "responseHash": "ef92b1ad0eafc3909ac63e5d79acda994508da10909db83384dec478582f10d4"
+  },
+  {
+    "path": "/document/{documentId}",
+    "method": "GET",
+    "responseHash": "82d5ba45a03ea25f4a6cff2d9d08240693a6500eccc82a209442809485064aa8"
+  },
+  {
+    "path": "/document/{documentId}/download",
+    "method": "GET",
+    "responseHash": "783419b58958947e7e90111f9d3d47e790480d32b45edc6300017551eff85b6e"
+  },
+  {
+    "path": "/document/{documentId}/download-beta",
+    "method": "GET",
+    "responseHash": "48dd04288b3abae1e694a7ee8806299f8af4435f1ecd7d4c28da5dfebbb04c3f"
+  },
+  {
+    "path": "/embedding/create-presign-token",
+    "method": "POST",
+    "responseHash": "7aaec93fed7b027e5f23563b8b97571bc9d9afa405d43d4fc224dad7aea2095a"
+  },
+  {
+    "path": "/embedding/verify-presign-token",
+    "method": "POST",
+    "responseHash": "e5b54e96dfc5b19212fbed71fb9632f26b512f0af408ad9cd8cad2abb39c8ca4"
+  },
+  {
+    "path": "/envelope",
+    "method": "GET",
+    "responseHash": "d9fcfc1bcde3801d5b0f9338abd1eb2b9ef8afa94d088bffb727cbf7e7be1866"
+  },
+  {
+    "path": "/envelope/attachment",
+    "method": "GET",
+    "responseHash": "a002280160d6c539b16036aebf7a63aceba149f86572ff2222848c839fe43545"
+  },
+  {
+    "path": "/envelope/attachment/create",
+    "method": "POST",
+    "responseHash": "4281300851f78821891f76f7e0e903507cbd27902b1ae08cf6aa7a288b80b6c8"
+  },
+  {
+    "path": "/envelope/attachment/delete",
+    "method": "POST",
+    "responseHash": "835d21c7872391f1c76697c8e83e5dd7947869e5fb7b6b99040e8437df4c1ec2"
+  },
+  {
+    "path": "/envelope/attachment/update",
+    "method": "POST",
+    "responseHash": "d8ab03efa5e0ff664898944f8876a75c2f14e14d6f244c94a3f443e106026c10"
+  },
+  {
+    "path": "/envelope/cancel",
+    "method": "POST",
+    "responseHash": "2ec5eb3784fc9a12290a4cd0482d9c65b2047aab656da4e46d5f3a6502b2a652"
+  },
+  {
+    "path": "/envelope/create",
+    "method": "POST",
+    "responseHash": "d64a41f23c1e637edccf987c37c9d7a2610c261b9f72db54f281f3b60df982ec"
+  },
+  {
+    "path": "/envelope/delete",
+    "method": "POST",
+    "responseHash": "87f3c935575622c1d50a6a1d077acc06e2ff919d4bf1de990c053f6087f918c4"
+  },
+  {
+    "path": "/envelope/distribute",
+    "method": "POST",
+    "responseHash": "e9634a0b25227dfa16710bd13f9cf14d196c6edb1f97e4ecb807597a195b2561"
+  },
+  {
+    "path": "/envelope/duplicate",
+    "method": "POST",
+    "responseHash": "e48b0937f7a3543b32dd47fc9ea0fd7d087d84f549170207e864e2ff76c6db80"
+  },
+  {
+    "path": "/envelope/field/create-many",
+    "method": "POST",
+    "responseHash": "715201dcfcc335bbca0610f866d27d3f11bb683b51956fc4ce7bece61e190313"
+  },
+  {
+    "path": "/envelope/field/delete",
+    "method": "POST",
+    "responseHash": "0f4702d015180a6b6a4886dc317c9a39b8844595d7b60ccdf258e0b0c70fe88d"
+  },
+  {
+    "path": "/envelope/field/update-many",
+    "method": "POST",
+    "responseHash": "754e3f2827960ef20a88dc7da336bbc30e2ee409fec43de9431238361c1a1f56"
+  },
+  {
+    "path": "/envelope/field/{fieldId}",
+    "method": "GET",
+    "responseHash": "b816276ea1c0d21c5c5169335e658c87d4829c746a8f8e35570e03711b55fb03"
+  },
+  {
+    "path": "/envelope/get-many",
+    "method": "POST",
+    "responseHash": "8ba13391aa0d85da38232bf60d69a832517d9ee65124cd5018a54ad738c8c19f"
+  },
+  {
+    "path": "/envelope/item/create-many",
+    "method": "POST",
+    "responseHash": "94ec470077e9845d33e1feca0e79241698e3cc3e4d74a710db6e4daf43fdb0fa"
+  },
+  {
+    "path": "/envelope/item/delete",
+    "method": "POST",
+    "responseHash": "7b20f78399702a01a95d4f99047ba94181ef93fc995c26ed17bdd32cb7a49e82"
+  },
+  {
+    "path": "/envelope/item/update-many",
+    "method": "POST",
+    "responseHash": "e37d622657394d3315c90c43ef02f38c3fb3a125692cb82e2e6dde479f06241f"
+  },
+  {
+    "path": "/envelope/item/{envelopeItemId}/download",
+    "method": "GET",
+    "responseHash": "7c85a892152da134a80919cb5472dfd2ea2913587975a49e8f7fe647166eb6a1"
+  },
+  {
+    "path": "/envelope/recipient/create-many",
+    "method": "POST",
+    "responseHash": "ad285ef71d7a9f64b7c0dc18896e1683d2391412e74111e74c79004a92d11900"
+  },
+  {
+    "path": "/envelope/recipient/delete",
+    "method": "POST",
+    "responseHash": "3a0f4f6c6cf3d86d78ef87076859f879ad1622e7c57d8b73755f4902d58b0948"
+  },
+  {
+    "path": "/envelope/recipient/update-many",
+    "method": "POST",
+    "responseHash": "7323aec7f8328b6d4c5888963360d601e02abb213a691479be05f8a6c49cfc77"
+  },
+  {
+    "path": "/envelope/recipient/{recipientId}",
+    "method": "GET",
+    "responseHash": "ba7eef2d8bf87bfdfddd64af5c41112f296ebfec80a5b5ea2f06ecbd33ee00b9"
+  },
+  {
+    "path": "/envelope/recipient/{recipientId}/reject",
+    "method": "POST",
+    "responseHash": "52d736b5a1ad8b4000f59f6490fc106e7a34fc92473714f099b6077926451fb4"
+  },
+  {
+    "path": "/envelope/redistribute",
+    "method": "POST",
+    "responseHash": "51479858a3667a98054a9cbe97db1b3940b2f5491b33b2350476a402ece104be"
+  },
+  {
+    "path": "/envelope/update",
+    "method": "POST",
+    "responseHash": "273e500e151b9f6011cab95da491515b9f3b2716aef30066f2b7913d5ba67caf"
+  },
+  {
+    "path": "/envelope/use",
+    "method": "POST",
+    "responseHash": "7fcdcb1369cccf2e2a62fb3cc12384ee04d46d4e2034e17b1ae643083ea53edf"
+  },
+  {
+    "path": "/envelope/{envelopeId}",
+    "method": "GET",
+    "responseHash": "70f8efebc5858d5c2974a878f06e3a24d73a1188118089a80b82c7e30c51acbc"
+  },
+  {
+    "path": "/envelope/{envelopeId}/audit-log",
+    "method": "GET",
+    "responseHash": "48983050513fab20a965bf0bcdd95d7487603a4dccdb6d2482001ded36d3e12a"
+  },
+  {
+    "path": "/envelope/{envelopeId}/audit-log/download",
+    "method": "GET",
+    "responseHash": "38bd1e00e0624d34492efa52e63264b99a6f1b83fb73be49550389d155ef0341"
+  },
+  {
+    "path": "/envelope/{envelopeId}/certificate/download",
+    "method": "GET",
+    "responseHash": "dd85f2b476db67c6de1d64df753266ff9af59c194423bc10a520ca17c6b941e1"
+  },
+  {
+    "path": "/folder",
+    "method": "GET",
+    "responseHash": "975d3e7c41fb1497c24a76d523c78816e5e7ed35d6ee780664af689512577675"
+  },
+  {
+    "path": "/folder/create",
+    "method": "POST",
+    "responseHash": "0b9563bf317bdb00b6b741ac8f87ec2d659f79bbfabf73066bd7cd7542d23442"
+  },
+  {
+    "path": "/folder/delete",
+    "method": "POST",
+    "responseHash": "5e2b422b19f55ff7c3457a9df3a3c54ddecaff5f494e8bd0d8493a4bfa2035ab"
+  },
+  {
+    "path": "/folder/update",
+    "method": "POST",
+    "responseHash": "e9b349652282d2d554a5063c2521548c744c42befb6892ee7d53041ffd752104"
+  },
+  {
+    "path": "/template",
+    "method": "GET",
+    "responseHash": "badedd4cd9dfad4ceabfef56817a5007f10f8d80ba65de7ae31abde1d14e7663"
+  },
+  {
+    "path": "/template/create",
+    "method": "POST",
+    "responseHash": "868fcef4d7c1e1f8905a6028f1ef98ffb9925729390f1736647f44c41b427e87"
+  },
+  {
+    "path": "/template/create/beta",
+    "method": "POST",
+    "responseHash": "1bca41251a579ac6c04fb48cda3ef8bd1dc93492ac1f506d58ea0c79997a75c5"
+  },
+  {
+    "path": "/template/delete",
+    "method": "POST",
+    "responseHash": "1a3ccfb3034a2eed50b66dff8f9953dad7e9357ecfb70f6f1842d597ef2dce3f"
+  },
+  {
+    "path": "/template/direct/create",
+    "method": "POST",
+    "responseHash": "af494c3da605668c30bc67397ce836aab24308830c5c50d051650df6ec4e6062"
+  },
+  {
+    "path": "/template/direct/delete",
+    "method": "POST",
+    "responseHash": "df3c76e214f54c20dd7ce3a8e64d546963e555523a0afdebc25ca02bee3cba31"
+  },
+  {
+    "path": "/template/direct/toggle",
+    "method": "POST",
+    "responseHash": "52898a4982dfa3be26827a710308a4ab9f61d69cd36812d7ca0e3d400ffec0c3"
+  },
+  {
+    "path": "/template/duplicate",
+    "method": "POST",
+    "responseHash": "d0ad99a84774c64604015d4738b1c0aec791735acd23b8eef5f4878757ed2520"
+  },
+  {
+    "path": "/template/field/create",
+    "method": "POST",
+    "responseHash": "f1265b0da323d8ae3b8099d7c246d4c4e3c9b26658a1df3bd8d0ef50963ba51b"
+  },
+  {
+    "path": "/template/field/create-many",
+    "method": "POST",
+    "responseHash": "c4653b1980b6c8bac3587e034381bc1ceda4212e9a9886137ef0590b66b00aef"
+  },
+  {
+    "path": "/template/field/delete",
+    "method": "POST",
+    "responseHash": "a505565caf4901775a2ba8a2e4cd66c2539fb4351b1fb8d647a72805f152ad35"
+  },
+  {
+    "path": "/template/field/update",
+    "method": "POST",
+    "responseHash": "cfc12e845431fbbe92c2e96de7eeaeef0c05bf8e3a16484076c5fe64a3303701"
+  },
+  {
+    "path": "/template/field/update-many",
+    "method": "POST",
+    "responseHash": "0ea0650f2d722eb19056435ece198e6b1175eaea8bd9ac1851e83b366e4ef953"
+  },
+  {
+    "path": "/template/field/{fieldId}",
+    "method": "GET",
+    "responseHash": "1b2dcf6129d84e7ee0f3c1e5f8e3c019e20239a24f417b2e6037c5e03a80b3b0"
+  },
+  {
+    "path": "/template/get-many",
+    "method": "POST",
+    "responseHash": "c0d3d10ea3324578b93c626371a4e092f77ab8476f1a84b7faa9658b5925fed2"
+  },
+  {
+    "path": "/template/recipient/create",
+    "method": "POST",
+    "responseHash": "62d7b959c40f7c8230f89f99afbbdf4d0263946ec9d484e603994c152cb3fe1b"
+  },
+  {
+    "path": "/template/recipient/create-many",
+    "method": "POST",
+    "responseHash": "e44070de3fa4f75e8ed2e85b08da613cfd7786340061b8cf10fc92c7c2816c86"
+  },
+  {
+    "path": "/template/recipient/delete",
+    "method": "POST",
+    "responseHash": "d24494ab7bad622ca791938bfc1c06dfeb10e1867d533aa0ee8d7dedf52a4b3e"
+  },
+  {
+    "path": "/template/recipient/update",
+    "method": "POST",
+    "responseHash": "f7d51e513ad500fb3bd359aae23cb3cd7c24fdbeed56456658fdda39ad58970f"
+  },
+  {
+    "path": "/template/recipient/update-many",
+    "method": "POST",
+    "responseHash": "eae3e4c9fb793727f5320668498909e9712bfdd0039df016efde914d534cb9ec"
+  },
+  {
+    "path": "/template/recipient/{recipientId}",
+    "method": "GET",
+    "responseHash": "b9889dd610530dfd02a3706dadbc62589e9174f476aaf9dbb6deca0f3154d2ec"
+  },
+  {
+    "path": "/template/update",
+    "method": "POST",
+    "responseHash": "4b6fdd50fae233b0844a454e30a46992bc69805e7e94c26a7a2dc0aaaadeac73"
+  },
+  {
+    "path": "/template/use",
+    "method": "POST",
+    "responseHash": "1622e5ffa66fd842a366c077274ae8433abfe860f58ef68f69010b22ab8f4c4c"
+  },
+  {
+    "path": "/template/{templateId}",
+    "method": "GET",
+    "responseHash": "dbe8f57b49b26d2d342202d6ca69ce085d5e9d6d0d21659e19988daa101e4d78"
+  }
+]
