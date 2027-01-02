@@ -1,5 +1,4 @@
 import { downloadFile } from '@documenso/lib/client-only/download-file';
-import { unsafeGetEntireEnvelope } from '@documenso/lib/server-only/admin/get-entire-document';
 import { base64 } from '@documenso/lib/universal/base64';
 import { mapSecondaryIdToDocumentId } from '@documenso/lib/utils/envelope';
 import { trpc } from '@documenso/trpc/react';
@@ -11,41 +10,50 @@ import { useToast } from '@documenso/ui/primitives/use-toast';
 import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react';
 import { Trans } from '@lingui/react/macro';
-import { EnvelopeType, RecipientRole, SigningStatus } from '@prisma/client';
+import { RecipientRole, SigningStatus } from '@prisma/client';
 import { DownloadIcon } from 'lucide-react';
 import { DateTime } from 'luxon';
 import { Link, redirect } from 'react-router';
 
 import { AdminDocumentDeleteDialog } from '~/components/dialogs/admin-document-delete-dialog';
+import { AdminDocumentStream } from '~/components/general/document/admin-document-stream';
 import { DocumentStatus } from '~/components/general/document/document-status';
 import { SettingsHeader } from '~/components/general/settings-header';
 import { AdminDocumentJobsTable } from '~/components/tables/admin-document-jobs-table';
 import { AdminDocumentLogsTable } from '~/components/tables/admin-document-logs-table';
 import { AdminDocumentRecipientsTable } from '~/components/tables/admin-document-recipients-table';
 
+import { adminActorId } from '~/middleware/admin';
+import { loadAdminDocument } from '../../../../../../core/perf/edge_caching_streaming_latency_optimization_adapter';
 import type { Route } from './+types/documents.$id';
 
-export async function loader({ params }: Route.LoaderArgs) {
+export async function loader({ params, context }: Route.LoaderArgs) {
   const id = params.id;
 
   if (!id || !id.startsWith('envelope_')) {
     throw redirect('/admin/documents');
   }
 
-  const envelope = await unsafeGetEntireEnvelope({
-    id: {
-      type: 'envelopeId',
-      id,
-    },
-    type: EnvelopeType.DOCUMENT,
-  });
-
-  return { envelope };
+  return loadAdminDocument(id, context.get(adminActorId));
 }
 
-export default function AdminDocumentDetailsPage({ loaderData }: Route.ComponentProps) {
-  const { envelope } = loaderData;
+export default function AdminDocumentDetailsPage({ loaderData, params }: Route.ComponentProps) {
+  return (
+    <AdminDocumentStream
+      documentId={params.id}
+      envelope={loaderData.envelope}
+      loading={<Trans>Loading document…</Trans>}
+      unavailable={<Trans>Unable to load this document.</Trans>}
+      back={<Trans>Back to documents</Trans>}
+    >
+      {(envelope) => <AdminDocumentDetails key={envelope.id} envelope={envelope} />}
+    </AdminDocumentStream>
+  );
+}
 
+type AdminDocumentDetailsProps = { envelope: Awaited<Route.ComponentProps['loaderData']['envelope']> };
+
+function AdminDocumentDetails({ envelope }: AdminDocumentDetailsProps) {
   const { _, i18n } = useLingui();
   const { toast } = useToast();
 

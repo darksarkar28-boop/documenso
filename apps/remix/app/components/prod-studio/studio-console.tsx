@@ -1,5 +1,6 @@
 import { formatPath } from '@documenso/lib/constants/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BenchmarkForm, LatencyReports } from './benchmark-panel';
 import { DeliveryStatus } from './delivery-status';
 import type { StudioFeature } from './features';
 import { PermissionCheck } from './permission-check';
@@ -104,10 +105,10 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
     return () => request.current?.abort();
   }, [fetchRecords]);
 
-  const handleCreateRecord = async () => {
+  const handleCreateRecord = async (source = createPayloadText) => {
     let parsedPayload: unknown;
     try {
-      parsedPayload = JSON.parse(createPayloadText) as unknown;
+      parsedPayload = JSON.parse(source) as unknown;
     } catch {
       setFeedback({
         tone: 'error',
@@ -390,6 +391,7 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
       )}
 
       {activeFeature.id === 'R33-F17' && uiState.kind === 'success' && <StorageSummary records={uiState.records} />}
+      {activeFeature.id === 'R33-F21' && uiState.kind === 'success' && <LatencyReports records={uiState.records} />}
       {feedback !== null && (
         <div
           role="alert"
@@ -423,28 +425,34 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
           </div>
         </div>
 
-        {activeFeature.id === 'R33-F16' ? (
-          <SdkGrantFields source={createPayloadText} onChange={setCreatePayloadText} />
+        {activeFeature.id === 'R33-F21' ? (
+          <BenchmarkForm busy={mutationBusy} submit={handleCreateRecord} />
         ) : (
-          <textarea
-            aria-label="Create JSON payload"
-            rows={6}
-            value={createPayloadText}
-            onChange={(event) => setCreatePayloadText(event.target.value)}
-            className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
-          />
-        )}
+          <>
+            {activeFeature.id === 'R33-F16' ? (
+              <SdkGrantFields source={createPayloadText} onChange={setCreatePayloadText} />
+            ) : (
+              <textarea
+                aria-label="Create JSON payload"
+                rows={6}
+                value={createPayloadText}
+                onChange={(event) => setCreatePayloadText(event.target.value)}
+                className="w-full rounded-md border border-border bg-background p-3 font-mono text-foreground text-xs"
+              />
+            )}
 
-        <div className="mt-3 flex justify-end">
-          <button
-            type="button"
-            onClick={() => void handleCreateRecord()}
-            disabled={mutationBusy}
-            className={PRIMARY_BUTTON_CLASS}
-          >
-            {mutationBusy ? 'Submitting...' : `Create ${activeFeature.id} Record`}
-          </button>
-        </div>
+            <div className="mt-3 flex justify-end">
+              <button
+                type="button"
+                onClick={() => void handleCreateRecord()}
+                disabled={mutationBusy}
+                className={PRIMARY_BUTTON_CLASS}
+              >
+                {mutationBusy ? 'Submitting...' : `Create ${activeFeature.id} Record`}
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       {editingTarget !== null && (
@@ -456,7 +464,23 @@ export const StudioConsole = ({ activeFeature, tenantId }: { activeFeature: Stud
             </span>
           </div>
 
-          {activeFeature.id === 'R33-F16' ? (
+          {activeFeature.id === 'R33-F21' ? (
+            <label className="flex flex-col gap-2 text-sm">
+              Benchmark status
+              <select
+                className="rounded-md border bg-background p-2"
+                value={JSON.parse(editingTarget.patchText).status}
+                onChange={(event) =>
+                  setEditingTarget({ ...editingTarget, patchText: JSON.stringify({ status: event.target.value }) })
+                }
+              >
+                <option value="SLA_MISSED">SLA missed</option>
+                <option value="WARMING">Warming</option>
+                <option value="PURGED">Purge</option>
+              </select>
+              Purge clears this report's cached payload. External CDN objects are unaffected.
+            </label>
+          ) : activeFeature.id === 'R33-F16' ? (
             <SdkGrantAction
               source={editingTarget.patchText}
               onChange={(patchText) => setEditingTarget({ ...editingTarget, patchText })}

@@ -1,7 +1,5 @@
-import { getOptionalSession } from '@documenso/auth/server/lib/utils/get-session';
 import type { RouteHandle } from '@documenso/lib/client-only/hooks/use-child-route-flags';
 import { LicenseClient } from '@documenso/lib/server-only/license/license-client';
-import { isAdmin } from '@documenso/lib/utils/is-admin';
 import { findActiveSettingsNav, getAdminNavGroups, getSettingsNavCrumbs } from '@documenso/lib/utils/settings-nav';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -12,7 +10,7 @@ import { SettingsLayoutShell } from '~/components/general/settings-layout-shell'
 import { SettingsScopeBreadcrumb } from '~/components/general/settings-scope-breadcrumb';
 import { SettingsSidebar, SettingsSidebarGroup } from '~/components/general/settings-sidebar';
 import { SettingsSidebarMobile, SettingsSidebarMobileHeading } from '~/components/general/settings-sidebar-mobile';
-import { adminMiddleware } from '~/middleware/admin';
+import { adminActorId, adminMiddleware } from '~/middleware/admin';
 import { appMetaTags } from '~/utils/meta';
 import type { Route } from './+types/_layout';
 
@@ -26,14 +24,12 @@ export const handle: RouteHandle = {
 
 export const middleware = [adminMiddleware];
 
-export async function loader({ request }: Route.LoaderArgs) {
-  const { user } = await getOptionalSession(request);
-
-  const license = await LicenseClient.getInstance()?.getCachedLicense();
-
-  if (!user || !isAdmin(user)) {
+export async function loader({ context }: Route.LoaderArgs) {
+  if (!context.get(adminActorId)) {
     throw redirect('/');
   }
+
+  const license = await LicenseClient.getInstance()?.getCachedLicense();
 
   return {
     license: license || null,
