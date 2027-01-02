@@ -5,7 +5,7 @@ import { features } from '../../apps/remix/app/components/prod-studio/features';
 import type { FeatureStateRepository, FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import type { ProdAuthGuard, ProdPrincipal } from './prod_auth_guard';
 
-type Feature = 'R33-F03' | 'R33-F04' | 'R33-F06';
+type Feature = 'R33-F01' | 'R33-F03' | 'R33-F04' | 'R33-F06';
 type Context = {
   principal: ProdPrincipal;
   operation: 'read' | 'issue' | 'verify' | 'patch' | 'delete';
@@ -56,7 +56,7 @@ const allowed = async (feature: Feature, context: Context, inputs: Record<string
       secondaryId: true,
       teamId: true,
       recipients:
-        feature === 'R33-F04'
+        feature === 'R33-F04' || feature === 'R33-F01'
           ? {
               where: { role: 'SIGNER', documentDeletedAt: null },
               select: { email: true, sendStatus: true, signingStatus: true, expiresAt: true },
@@ -75,8 +75,12 @@ const allowed = async (feature: Feature, context: Context, inputs: Record<string
       if (operation === 'delete') {
         return true;
       }
-      if (feature === 'R33-F04') {
-        if (operation === 'patch' && (patch?.status === 'REVOKED' || patch?.status === 'EXPIRED')) {
+      if (feature === 'R33-F04' || feature === 'R33-F01') {
+        if (
+          feature === 'R33-F04' &&
+          operation === 'patch' &&
+          (patch?.status === 'REVOKED' || patch?.status === 'EXPIRED')
+        ) {
           return true;
         }
         if (typeof input.signerEmail !== 'string') {
@@ -92,7 +96,9 @@ const allowed = async (feature: Feature, context: Context, inputs: Record<string
         ) {
           return false;
         }
-        const completed = patch?.status === 'COMPLETED' || (patch?.scope ?? input.scope) === 'COMPLETED_ONLY';
+        const completed =
+          feature === 'R33-F04' &&
+          (patch?.status === 'COMPLETED' || (patch?.scope ?? input.scope) === 'COMPLETED_ONLY');
         return completed
           ? document.status === 'COMPLETED' && signer.signingStatus === 'SIGNED'
           : document.status === 'PENDING' && signer.signingStatus === 'NOT_SIGNED';

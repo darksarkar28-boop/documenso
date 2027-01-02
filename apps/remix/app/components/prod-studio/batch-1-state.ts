@@ -19,7 +19,7 @@ export const BATCH_1_FEATURES: readonly Batch1FeatureMetadata[] = [
     aliasPath: '/api/v2/documenso/multi-provider-eidas-qes-aadhaar-esign',
     defaultCreatePayload: {
       documentId: 'doc_qes_001',
-      signerEmail: 'signer@example.com',
+      signerEmail: 'embedded-signer@acme.example',
       assuranceLevel: 'QES',
       providerProfile: 'hybrid_eu_in',
       documentSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
@@ -28,7 +28,7 @@ export const BATCH_1_FEATURES: readonly Batch1FeatureMetadata[] = [
         { id: 'step_in_aadhaar', provider: 'aadhaar_esign_esp', jurisdiction: 'IN', dependsOn: ['step_eu_qes'] },
       ],
     },
-    defaultUpdatePatch: { status: 'SIGNED', checkpointNote: 'Verified QES + Aadhaar eSign completion' },
+    defaultUpdatePatch: { status: 'CHALLENGE_REQUESTED', checkpointNote: 'Request provider approval' },
   },
   {
     id: 'R33-F02',
