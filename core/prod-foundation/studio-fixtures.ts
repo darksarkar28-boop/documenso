@@ -64,7 +64,7 @@ export const seedStudioAdmin = async (tenantId: string) => {
   return { user, groupId, cleanup };
 };
 
-export const needsEnvelope = (id: string) => ['R33-F03', 'R33-F04', 'R33-F06'].includes(id);
+export const needsEnvelope = (id: string) => ['R33-F02', 'R33-F03', 'R33-F04', 'R33-F06'].includes(id);
 
 export const seedStudioEnvelope = async (tenantId: string, userId: number, featureId: string) => {
   const team = await prisma.team.create({
