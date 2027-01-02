@@ -45,7 +45,7 @@ export const BATCH_1_FEATURES: readonly Batch1FeatureMetadata[] = [
       documentChunks: ['chunk-header-01', 'chunk-body-02'],
       tsaEndpoint: 'https://tsa.signet.internal/rfc3161',
     },
-    defaultUpdatePatch: { status: 'VERIFIED', reason: 'RFC-3161 timestamp verified against customer HSM key' },
+    defaultUpdatePatch: { status: 'TIMESTAMP_REQUESTED', reason: 'Request timestamp for this digest' },
   },
   {
     id: 'R33-F03',

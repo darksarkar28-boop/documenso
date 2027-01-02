@@ -5,7 +5,7 @@ import { features } from '../../apps/remix/app/components/prod-studio/features';
 import type { FeatureStateRepository, FeatureStateRow } from '../prod-batch-1/prisma_repositories';
 import type { ProdAuthGuard, ProdPrincipal } from './prod_auth_guard';
 
-type Feature = 'R33-F03' | 'R33-F04' | 'R33-F06';
+type Feature = 'R33-F02' | 'R33-F03' | 'R33-F04' | 'R33-F06';
 type Context = {
   principal: ProdPrincipal;
   operation: 'read' | 'issue' | 'verify' | 'patch' | 'delete';
@@ -100,7 +100,7 @@ const allowed = async (feature: Feature, context: Context, inputs: Record<string
       if (operation !== 'read' && document.status !== 'DRAFT') {
         return false;
       }
-      if (feature === 'R33-F03') {
+      if (feature === 'R33-F03' || feature === 'R33-F02') {
         return true;
       }
       const template = typeof input.templateId === 'string' && byId.get(input.templateId);
