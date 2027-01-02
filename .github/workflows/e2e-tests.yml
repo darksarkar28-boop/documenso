@@ -45,6 +45,9 @@ jobs:
     timeout-minutes: 75
     runs-on: ubuntu-latest
     needs: build
+    env:
+      # The navigation probe and Playwright share a database across two loopback hostnames.
+      NEXT_PRIVATE_DELETED_SERVICE_ACCOUNT_EMAIL: 'deleted-account@localhost'
     strategy:
       fail-fast: false
       # API tests run ~10x faster than UI tests, so Playwright's count-based sharding
@@ -76,6 +79,9 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
 
       - name: Start Services
+        env:
+          # Let Docker reserve a free loopback port atomically for this shard.
+          DOCUMENSO_POSTGRES_PUBLISH: '127.0.0.1::5432'
         run: |
           # Each shard builds the font image from external package mirrors.
           # Retry transient pull and build failures, but require healthy services.
@@ -90,6 +96,8 @@ jobs:
             sleep "$((attempt * 10))"
           done
           npm run dx:up -- inbucket
+          binding="$(docker compose -f docker/development/compose.yml port database 5432)"
+          node scripts/ci/configure-e2e-postgres.mjs "$binding"
           curl --fail --silent --show-error --retry 25 --retry-connrefused --retry-delay 2 http://127.0.0.1:9000/ >/dev/null
 
       - uses: ./.github/actions/playwright-install
@@ -101,6 +109,23 @@ jobs:
 
       - name: Create the database
         run: npm run prisma:migrate-dev
+
+      - name: Verify signed admin navigation, cache invalidation and session revocation
+        if: matrix.name == 'api'
+        env:
+          CI: 'true'
+          NODE_ENV: production
+          HOST: '127.0.0.1'
+          PORT: '38251'
+          NEXT_PUBLIC_WEBAPP_URL: 'http://127.0.0.1:38251'
+          NEXT_PRIVATE_SIGNING_LOCAL_FILE_PATH: './example/cert.p12'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NEXTAUTH_SECRET="$(openssl rand -hex 32)"
+          export DOCUMENSO_PROD_SIGNING_SECRET="$(openssl rand -hex 32)"
+          node_modules/.bin/dotenv -e .env -- node --import tsx scripts/ci/verify-admin-navigation.ts --disposable --timing | tee "$RUNNER_TEMP/admin-navigation.log"
+          grep '^Signed page P95 ' "$RUNNER_TEMP/admin-navigation.log" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Seed the database
         run: npm run prisma:seed
